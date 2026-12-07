@@ -1,0 +1,188 @@
+import { MIN_WORD_LENGTH, WORD_EVENT, type GridRushState, type GridRushView, type SubmitData, type WordResult } from "../../src/shared/protocol.ts";
+import { GameSounds } from "./audio/GameSounds.ts";
+import { SoundDirector } from "./audio/SoundDirector.ts";
+import { SoundEngine } from "./audio/SoundEngine.ts";
+import { I18n } from "./I18n.ts";
+import { h } from "./util/dom.ts";
+import { FinalView } from "./views/FinalView.ts";
+import { GridView } from "./views/GridView.ts";
+import { HeaderView } from "./views/HeaderView.ts";
+import { MessageView } from "./views/MessageView.ts";
+import { MuteButton } from "./views/MuteButton.ts";
+import { RecapView } from "./views/RecapView.ts";
+import { WordBar } from "./views/WordBar.ts";
+import { WordListView } from "./views/WordListView.ts";
+
+const TICK_MS = 100;
+
+/**
+ * Le client d'un joueur : écoute wb (état public, vue privée, évènements) et répartit
+ * le rendu entre les vues. Ne décide de rien : le process juge chaque mot.
+ */
+export class GridRushClient {
+    private readonly wb: Wb<GridRushState, GridRushView>;
+    private readonly i18n: I18n;
+    private readonly header: HeaderView;
+    private readonly banner = h("p", { class: "banner" });
+    private readonly wordBar: WordBar;
+    private readonly grid: GridView;
+    private readonly message: MessageView;
+    private readonly recap: RecapView;
+    private readonly final: FinalView;
+    private readonly words: WordListView;
+    private readonly audio = new SoundEngine();
+    private readonly sounds = new GameSounds(this.audio);
+    private readonly director = new SoundDirector(this.sounds);
+
+    constructor(wb: Wb<GridRushState, GridRushView>, root: HTMLElement) {
+        this.wb = wb;
+        this.i18n = new I18n(wb.language);
+        this.header = new HeaderView(this.i18n);
+        this.wordBar = new WordBar(this.i18n);
+        this.grid = new GridView({
+            onSelect: (word) => this.wordBar.tracing(word),
+            onRelease: (word, path) => this.submit(word, path),
+        });
+        this.message = new MessageView(this.i18n);
+        this.recap = new RecapView(this.i18n);
+        this.final = new FinalView(this.i18n);
+        this.words = new WordListView(this.i18n);
+        this.header.addControl(new MuteButton(this.i18n, (muted) => this.audio.setMuted(muted)).el);
+
+        document.documentElement.lang = wb.language;
+        root.append(
+            this.header.el,
+            this.banner,
+            this.wordBar.el,
+            h("div", { class: "stage" }, this.grid.el, this.message.el, this.recap.el, this.final.el),
+            this.words.el,
+        );
+    }
+
+    public start(): void {
+        const wb = this.wb;
+        wb.on("state", (state) => {
+            if (state?.phase) this.director.onState(state);
+            this.render();
+        });
+        wb.on("volume", (volume) => this.audio.setVolume(volume));
+        // Le navigateur n'autorise le son qu'après un geste du joueur dans le cadre du jeu.
+        for (const type of ["pointerdown", "keydown"] as const) addEventListener(type, () => this.audio.unlock(), { capture: true });
+        wb.on("view", () => this.render());
+        wb.on("players", () => this.render());
+        wb.event<WordResult>(WORD_EVENT, (result) => this.onResult(result));
+        setInterval(() => this.tick(), TICK_MS);
+        this.render();
+    }
+
+    private get me(): string | null {
+        return this.wb.me?.sid ?? null;
+    }
+
+    private get myWords() {
+        return this.wb.view?.words ?? [];
+    }
+
+    /** Le joueur est en lice dans la manche en cours. */
+    private isPlaying(state: GridRushState): boolean {
+        const me = this.me;
+        return me !== null && state.alive.includes(me);
+    }
+
+    private submit(word: string, path: number[]): void {
+        const state = this.wb.state;
+        if (!state || state.phase !== "playing" || !this.isPlaying(state)) return;
+        if (path.length < MIN_WORD_LENGTH) {
+            this.wordBar.result({ ok: false, word, reason: "tooShort", path });
+            // Un simple clic sur une case n'est pas une tentative : pas de son.
+            if (path.length > 1) this.sounds.rejected();
+            return;
+        }
+        // Inutile de faire juger un mot déjà placé.
+        if (this.myWords.some((found) => found.word === word)) {
+            this.wordBar.result({ ok: false, word, reason: "alreadyFound", path });
+            this.grid.flash(path, false);
+            this.sounds.rejected();
+            return;
+        }
+        const data: SubmitData = { path };
+        this.wb.submit(word, data);
+        this.wordBar.pending(word);
+    }
+
+    private onResult(result: WordResult): void {
+        this.wordBar.result(result);
+        this.grid.flash(result.path, result.ok);
+        this.director.onResult(result);
+    }
+
+    private render(): void {
+        const state = this.wb.state;
+        const now = this.wb.now();
+        if (!state || !state.phase) {
+            this.showPanel("message");
+            this.message.waiting();
+            return;
+        }
+        const me = this.me;
+        const phase = state.phase;
+        const playing = this.isPlaying(state);
+
+        this.header.render(state, me, now);
+        this.grid.setGrid(state.grid, state.bonusCell);
+        this.grid.setEnabled(phase === "playing" && playing);
+        this.words.render(this.myWords);
+        // Pendant le récap, les mots de chacun sont dans le panneau ; les spectateurs n'ont pas de liste.
+        this.words.show(playing && (phase === "playing" || phase === "countdown"));
+        if (phase !== "playing") this.wordBar.clear();
+
+        const inMatch = phase === "countdown" || phase === "playing" || phase === "recap";
+        const eliminated = me !== null && state.out.some((out) => out.sid === me);
+        this.banner.textContent = inMatch && !playing ? this.i18n.t(eliminated ? "eliminatedBanner" : "spectatorBanner") : "";
+        this.banner.hidden = this.banner.textContent === "";
+
+        switch (phase) {
+            case "waiting":
+                this.message.waiting();
+                this.showPanel("message");
+                break;
+            case "unsupported":
+                this.message.unsupported();
+                this.showPanel("message");
+                break;
+            case "countdown":
+                this.showPanel("message");
+                break;
+            case "playing":
+                this.showPanel(null);
+                break;
+            case "recap":
+                this.recap.render(state, me);
+                this.showPanel("recap");
+                break;
+            case "over":
+                this.final.render(state, me);
+                this.showPanel("final");
+                break;
+        }
+        this.tick();
+    }
+
+    /** Ce qui bouge avec le temps : chronos et comptes à rebours. */
+    private tick(): void {
+        const state = this.wb.state;
+        if (!state?.phase) return;
+        const now = this.wb.now();
+        this.header.tick(state, now);
+        this.director.onTick(state, now);
+        if (state.phase === "countdown") this.message.countdown(state.round, state.phaseEndsAt > 0 ? state.phaseEndsAt - now : null);
+        if (state.phase === "recap") this.recap.tick(state, now);
+    }
+
+    private showPanel(panel: "message" | "recap" | "final" | null): void {
+        this.message.show(panel === "message");
+        this.recap.show(panel === "recap");
+        this.final.show(panel === "final");
+        this.grid.el.classList.toggle("dimmed", panel !== null);
+    }
+}

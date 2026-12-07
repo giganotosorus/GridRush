@@ -1,0 +1,25 @@
+{
+  "name": "gridrush",
+  "private": true,
+  "type": "module",
+  "description": "GridRush : un mode de jeu Word Bomb où l'on relie des lettres d'une grille 4x4 pour former des mots.",
+  "engines": {
+    "node": ">=24.2"
+  },
+  "scripts": {
+    "start": "npm run build:client && node --env-file=.env src/main.ts",
+    "dev": "node --env-file=.env scripts/dev.ts",
+    "build:client": "node scripts/build-client.ts",
+    "freq": "node scripts/build-frequencies.ts",
+    "typecheck": "tsc -p . && tsc -p client",
+    "test": "node --test \"test/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@wordbombio/sdk": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.9.0"
+  }
+}

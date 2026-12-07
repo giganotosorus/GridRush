@@ -1,0 +1,90 @@
+import { Grid } from "../grid/Grid.ts";
+import { MIN_WORD_LENGTH, type FoundWord, type WordResult } from "../shared/protocol.ts";
+import { PlayerRound } from "./PlayerRound.ts";
+import { Scoring } from "./Scoring.ts";
+
+/** Une soumission telle que le serveur Word Bomb nous la remet, déjà jugée par le dictionnaire. */
+export interface Submission {
+    /** Ce que le client a envoyé : les lettres des cases du chemin. */
+    typed: string;
+    /** Le chemin, non vérifié (vient du client). */
+    path: unknown;
+    /** Le dictionnaire accepte le mot, tel quel ou sans accents. */
+    inDictionary: boolean;
+    /** Horloge partagée au moment de la soumission. */
+    at: number;
+}
+
+export interface Standing {
+    sid: string;
+    score: number;
+    words: FoundWord[];
+    scoredAt: number;
+}
+
+/** Une manche : une grille et les mots que chaque joueur en lice y a placés. */
+export class Round {
+    public readonly number: number;
+    public readonly grid: Grid;
+    private readonly language: string;
+    private readonly players = new Map<string, PlayerRound>();
+
+    constructor(number: number, grid: Grid, language: string, players: Iterable<PlayerRound | string>) {
+        this.number = number;
+        this.grid = grid;
+        this.language = language;
+        for (const player of players) {
+            const record = typeof player === "string" ? new PlayerRound(player) : player;
+            this.players.set(record.sid, record);
+        }
+    }
+
+    public has(sid: string): boolean {
+        return this.players.has(sid);
+    }
+
+    public remove(sid: string): void {
+        this.players.delete(sid);
+    }
+
+    public scoreOf(sid: string): number {
+        return this.players.get(sid)?.score ?? 0;
+    }
+
+    public wordsOf(sid: string): FoundWord[] {
+        return this.players.get(sid)?.words ?? [];
+    }
+
+    /** Juge un mot : chemin valide sur la grille, assez long, nouveau pour ce joueur et dans le dictionnaire. */
+    public submit(sid: string, submission: Submission): WordResult {
+        const path = Round.cleanPath(submission.path);
+        const typed = submission.typed.normalize("NFC").toLocaleUpperCase(this.language);
+        const player = this.players.get(sid);
+        if (!player) return { ok: false, word: typed, reason: "notPlaying", path };
+
+        const word = this.grid.wordFromPath(submission.path);
+        // Le mot envoyé doit être exactement celui du chemin : sinon le client triche ou est désynchronisé.
+        if (word === null || word !== typed) return { ok: false, word: typed, reason: "badPath", path };
+        if (path.length < MIN_WORD_LENGTH) return { ok: false, word, reason: "tooShort", path };
+        if (player.has(word)) return { ok: false, word, reason: "alreadyFound", path };
+        if (!submission.inDictionary) return { ok: false, word, reason: "notAWord", path };
+
+        const bonus = this.grid.usesBonus(path);
+        const points = Scoring.pointsFor(path.length, bonus);
+        player.add({ word, points, bonus }, submission.at);
+        return { ok: true, word, points, bonus, path };
+    }
+
+    /** Classement de la manche, du meilleur au moins bon (à égalité : celui qui a atteint son score le premier). */
+    public standings(): Standing[] {
+        return [...this.players.values()]
+            .map((player) => ({ sid: player.sid, score: player.score, words: player.words, scoredAt: player.scoredAt }))
+            .sort((a, b) => b.score - a.score || a.scoredAt - b.scoredAt);
+    }
+
+    /** Un chemin renvoyé au client : seulement des index de cases, pour qu'il puisse le dessiner. */
+    private static cleanPath(path: unknown): number[] {
+        if (!Array.isArray(path)) return [];
+        return path.filter((cell): cell is number => Grid.isCell(cell)).slice(0, Grid.CELLS);
+    }
+}
