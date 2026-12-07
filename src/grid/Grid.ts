@@ -1,6 +1,7 @@
 import { GRID_SIZE } from "../shared/protocol.ts";
+import { wordForms } from "../shared/qu.ts";
 
-/** Une grille carrée de lettres et sa case bonus. Immuable. */
+/** Une grille carrée de lettres et sa case bonus. Immuable. Une case peut porter « QU » (voir shared/qu.ts). */
 export class Grid {
     public static readonly SIZE = GRID_SIZE;
     public static readonly CELLS = GRID_SIZE * GRID_SIZE;
@@ -44,18 +45,28 @@ export class Grid {
      * `path` vient du client : il n'est pas typé.
      */
     public wordFromPath(path: unknown): string | null {
+        return this.tilesFromPath(path)?.join("") ?? null;
+    }
+
+    /** Les mots que le chemin peut former (une case Qu vaut QU ou Q), ou null si le chemin n'est pas valide. */
+    public formsFromPath(path: unknown): string[] | null {
+        const tiles = this.tilesFromPath(path);
+        return tiles && wordForms(tiles);
+    }
+
+    private tilesFromPath(path: unknown): string[] | null {
         if (!Array.isArray(path) || path.length === 0 || path.length > Grid.CELLS) return null;
         const seen = new Set<number>();
-        let word = "";
+        const tiles: string[] = [];
         let previous = -1;
         for (const cell of path) {
             if (!Grid.isCell(cell) || seen.has(cell)) return null;
             if (previous !== -1 && !Grid.adjacent(previous, cell)) return null;
             seen.add(cell);
-            word += this.letters[cell];
+            tiles.push(this.letters[cell]!);
             previous = cell;
         }
-        return word;
+        return tiles;
     }
 
     public usesBonus(path: readonly number[]): boolean {

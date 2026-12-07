@@ -3,7 +3,7 @@ import type { I18n } from "../I18n.ts";
 import { h } from "../util/dom.ts";
 import { Component } from "./Component.ts";
 
-/** En haut : la manche, le temps restant, et le score en direct de chaque joueur en lice. */
+/** En haut : la manche, le temps restant, et le score en direct de chaque joueur en lice (en duel : son total). */
 export class HeaderView extends Component<HTMLElement> {
     private readonly i18n: I18n;
     private readonly round = h("span", { class: "round" });
@@ -34,7 +34,7 @@ export class HeaderView extends Component<HTMLElement> {
 
     public render(state: GridRushState, me: string | null, now: number): void {
         const active = state.phase === "countdown" || state.phase === "playing" || state.phase === "recap";
-        this.round.textContent = state.round > 0 && state.phase !== "waiting" ? this.i18n.t("round", { n: state.round }) : "";
+        this.round.textContent = state.round > 0 && state.phase !== "waiting" ? this.i18n.round(state.round, state.duelRounds) : "";
         if (state.phaseEndsAt !== this.phaseEndsAt) {
             this.phaseEndsAt = state.phaseEndsAt;
             this.phaseLength = Math.max(1, state.phaseEndsAt - now);
@@ -53,10 +53,18 @@ export class HeaderView extends Component<HTMLElement> {
         this.bar.style.width = timed ? `${(100 * left) / this.phaseLength}%` : "0%";
     }
 
+    /** Le score affiché : celui de la manche, ou en duel le total cumulé (manche en cours comprise). */
+    private static scoreOf(state: GridRushState, sid: string): number {
+        const round = state.scores[sid] ?? 0;
+        if (state.duelRounds === 0) return round;
+        // state.totals compte déjà la manche qui vient de finir pendant le récap.
+        return (state.totals[sid] ?? 0) + (state.phase === "playing" ? round : 0);
+    }
+
     private renderScores(state: GridRushState, me: string | null, active: boolean): void {
         const rows = active
             ? state.alive
-                  .map((sid) => ({ sid, score: state.scores[sid] ?? 0, words: state.wordCounts[sid] ?? 0 }))
+                  .map((sid) => ({ sid, score: HeaderView.scoreOf(state, sid), words: state.wordCounts[sid] ?? 0 }))
                   .sort((a, b) => b.score - a.score || (state.names[a.sid] ?? "").localeCompare(state.names[b.sid] ?? ""))
             : [];
         const key = JSON.stringify([rows, me]);

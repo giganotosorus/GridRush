@@ -11,6 +11,7 @@ import { Round } from "../src/game/Round.ts";
 import { EliminationPolicy } from "../src/game/EliminationPolicy.ts";
 import { Tournament } from "../src/game/Tournament.ts";
 import { Random } from "../src/util/Random.ts";
+import { QU_TILE, wordForms } from "../src/shared/qu.ts";
 import type { FrequencyFile } from "../src/lang/frequency.types.ts";
 
 const frequencies = JSON.parse(
@@ -86,6 +87,34 @@ test("manche : mots acceptés, refusés, doublons, bonus", () => {
     assert.deepEqual(round.standings().map((s) => s.sid), ["a", "b"]);
 });
 
+test("case Qu : formes à essayer, dans l'ordre", () => {
+    assert.deepEqual(wordForms([..."CAT"]), ["CAT"]);
+    assert.deepEqual(wordForms(["C", "I", "N", QU_TILE]), ["CINQ", "CINQU"], "en fin de mot, Q seul d'abord");
+    assert.deepEqual(wordForms([QU_TILE, "I"]), ["QUI", "QI"]);
+    assert.deepEqual(wordForms(["C", "O", QU_TILE, "S"]), ["COQUS", "COQS"]);
+    assert.deepEqual(wordForms([QU_TILE, "A", QU_TILE]), ["QUAQ", "QAQ", "QUAQU", "QAQU"]);
+});
+
+test("case Qu : jugée en QU ou en Q, points selon les lettres", () => {
+    //  C I N Qu
+    //  O S E A
+    //  ...
+    const quGrid = new Grid(["C", "I", "N", QU_TILE, ..."OSEAXXXXXXXX"], 15);
+    const round = new Round(1, quGrid, "fr-FR", ["a"]);
+    const submit = (typed: string, pathCells: number[]) => round.submit("a", { typed, path: pathCells, inDictionary: true, at: 0 });
+
+    assert.deepEqual(submit("CINQ", [0, 1, 2, 3]), { ok: true, word: "CINQ", points: 6, bonus: false, path: [0, 1, 2, 3] });
+    // QU-E : 2 cases mais 3 lettres → assez long
+    assert.deepEqual(submit("QUE", [3, 6]), { ok: true, word: "QUE", points: 1, bonus: false, path: [3, 6] });
+    const qa = submit("QA", [3, 7]);
+    assert.equal(!qa.ok && qa.reason, "tooShort", "QA : 2 lettres");
+    assert.equal(submit("QUAS", [3, 7, 6]).ok, false);
+    const forged = submit("CINX", [0, 1, 2, 3]);
+    assert.equal(!forged.ok && forged.reason, "badPath");
+    const quea = submit("QEA", [3, 6, 7]);
+    assert.equal(quea.ok, true, "Q seul au milieu");
+});
+
 test("élimination : le dernier, sauf égalité", () => {
     const policy = new EliminationPolicy();
     assert.deepEqual(policy.decide([{ sid: "a", score: 10 }, { sid: "b", score: 3 }, { sid: "c", score: 5 }]), { eliminated: ["b"], tie: false });
@@ -111,6 +140,17 @@ test("tournoi : abandons et partie solo", () => {
     t.leave("b", "B");
     assert.equal(t.isDecided(false), true, "seul en lice : gagné sans attendre");
     assert.equal(t.winner, "a");
+
+    const duel = new Tournament(["a", "b"]);
+    assert.equal(duel.duel, true);
+    duel.nextRound();
+    assert.equal(duel.canEliminate, false, "duel : pas d'élimination en manche 1");
+    duel.addRound([{ sid: "a", score: 5 }, { sid: "b", score: 8 }]);
+    duel.nextRound();
+    assert.equal(duel.canEliminate, true);
+    duel.addRound([{ sid: "a", score: 10 }, { sid: "b", score: 1 }]);
+    assert.deepEqual(duel.totals, { a: 15, b: 9 });
+    assert.equal(new Tournament(["a", "b", "c"]).duel, false);
 
     const solo = new Tournament(["a"]);
     solo.nextRound();
@@ -145,7 +185,9 @@ test("générateur : grilles équilibrées dans toutes les langues latines", () 
             const g = generator.generate();
             assert.ok(generator.isBalanced(g), `${language} : grille déséquilibrée ${g.letters.join("")}`);
             const bonus = g.letterAt(g.bonusCell);
-            assert.ok(rare.has(bonus), `${language} : ${bonus} n'est pas rare`);
+            assert.ok(rare.has(bonus === QU_TILE ? "Q" : bonus), `${language} : ${bonus} n'est pas rare`);
+            if (stats.share("U") > 0) assert.ok(!g.letters.includes("Q"), `${language} : Q sans son U`);
+            assert.ok(g.letters.filter((l) => l === QU_TILE).length <= 1, `${language} : plusieurs cases Qu`);
             assert.equal(g.letters.filter((l) => l === bonus).length, 1, `${language} : lettre bonus en double`);
         }
     }

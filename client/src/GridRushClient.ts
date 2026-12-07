@@ -1,4 +1,5 @@
 import { MIN_WORD_LENGTH, WORD_EVENT, type GridRushState, type GridRushView, type SubmitData, type WordResult } from "../../src/shared/protocol.ts";
+import { letterCount, wordForms } from "../../src/shared/qu.ts";
 import { GameSounds } from "./audio/GameSounds.ts";
 import { SoundDirector } from "./audio/SoundDirector.ts";
 import { SoundEngine } from "./audio/SoundEngine.ts";
@@ -14,6 +15,20 @@ import { WordBar } from "./views/WordBar.ts";
 import { WordListView } from "./views/WordListView.ts";
 
 const TICK_MS = 100;
+
+/**
+ * Un mot relâché dont le chemin passe par une case Qu peut s'écrire de plusieurs façons (QU ou Q) :
+ * on les fait juger une par une, dans l'ordre, jusqu'à la première acceptée.
+ */
+interface Attempt {
+    path: number[];
+    /** Formes pas encore envoyées. */
+    queue: string[];
+    /** La forme en cours de jugement. */
+    current: string;
+    /** La forme affichée si toutes sont refusées. */
+    shown: string;
+}
 
 /**
  * Le client d'un joueur : écoute wb (état public, vue privée, évènements) et répartit
@@ -33,6 +48,7 @@ export class GridRushClient {
     private readonly audio = new SoundEngine();
     private readonly sounds = new GameSounds(this.audio);
     private readonly director = new SoundDirector(this.sounds);
+    private attempt: Attempt | null = null;
 
     constructor(wb: Wb<GridRushState, GridRushView>, root: HTMLElement) {
         this.wb = wb;
@@ -92,25 +108,50 @@ export class GridRushClient {
     private submit(word: string, path: number[]): void {
         const state = this.wb.state;
         if (!state || state.phase !== "playing" || !this.isPlaying(state)) return;
-        if (path.length < MIN_WORD_LENGTH) {
+        this.attempt = null;
+        const forms = wordForms(path.map((cell) => state.grid[cell] ?? "")).filter((form) => letterCount(form) >= MIN_WORD_LENGTH);
+        if (forms.length === 0) {
             this.wordBar.result({ ok: false, word, reason: "tooShort", path });
             // Un simple clic sur une case n'est pas une tentative : pas de son.
             if (path.length > 1) this.sounds.rejected();
             return;
         }
-        // Inutile de faire juger un mot déjà placé.
-        if (this.myWords.some((found) => found.word === word)) {
-            this.wordBar.result({ ok: false, word, reason: "alreadyFound", path });
-            this.grid.flash(path, false);
-            this.sounds.rejected();
+        this.tryNext({ path, queue: forms, current: "", shown: forms[0]! });
+    }
+
+    /** Envoie la forme suivante d'un mot, ou conclut quand il n'en reste plus. */
+    private tryNext(attempt: Attempt): void {
+        const word = attempt.queue.shift();
+        if (word === undefined) {
+            this.attempt = null;
+            this.showResult({ ok: false, word: attempt.shown, reason: "notAWord", path: attempt.path });
             return;
         }
-        const data: SubmitData = { path };
+        // Les formes précédentes ont été refusées : si celle-ci est déjà placée, c'est elle que le joueur a retracée.
+        if (this.myWords.some((found) => found.word === word)) {
+            this.attempt = null;
+            this.showResult({ ok: false, word, reason: "alreadyFound", path: attempt.path });
+            return;
+        }
+        attempt.current = word;
+        this.attempt = attempt;
+        const data: SubmitData = { path: attempt.path };
         this.wb.submit(word, data);
-        this.wordBar.pending(word);
+        this.wordBar.pending(attempt.shown);
     }
 
     private onResult(result: WordResult): void {
+        const attempt = this.attempt;
+        if (attempt && result.word === attempt.current) {
+            // Refusée par le dictionnaire : on essaie la forme suivante sans rien montrer.
+            if (!result.ok && result.reason === "notAWord" && attempt.queue.length > 0) return this.tryNext(attempt);
+            this.attempt = null;
+            if (!result.ok && result.reason === "notAWord") result = { ...result, word: attempt.shown };
+        }
+        this.showResult(result);
+    }
+
+    private showResult(result: WordResult): void {
         this.wordBar.result(result);
         this.grid.flash(result.path, result.ok);
         this.director.onResult(result);
@@ -175,7 +216,7 @@ export class GridRushClient {
         const now = this.wb.now();
         this.header.tick(state, now);
         this.director.onTick(state, now);
-        if (state.phase === "countdown") this.message.countdown(state.round, state.phaseEndsAt > 0 ? state.phaseEndsAt - now : null);
+        if (state.phase === "countdown") this.message.countdown(state.round, state.duelRounds, state.phaseEndsAt > 0 ? state.phaseEndsAt - now : null);
         if (state.phase === "recap") this.recap.tick(state, now);
     }
 

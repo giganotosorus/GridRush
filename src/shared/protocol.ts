@@ -27,16 +27,20 @@ export interface RecapPlayer {
     name: string;
     score: number;
     words: FoundWord[];
+    /** Duel : total des manches jouées, celle-ci comprise. null hors duel. */
+    total: number | null;
     /** Éliminé à la fin de cette manche. */
     eliminated: boolean;
 }
 
 export interface RoundRecap {
     round: number;
-    /** Joueurs encore en lice pendant la manche, du meilleur score au moins bon. */
+    /** Joueurs encore en lice pendant la manche, du meilleur score au moins bon (en duel : du meilleur total). */
     players: RecapPlayer[];
-    /** Égalité à la dernière place : personne n'est éliminé. */
+    /** Égalité à la dernière place (en duel : au total) : personne n'est éliminé. */
     tie: boolean;
+    /** Duel avant sa dernière manche prévue : personne ne pouvait être éliminé. */
+    noElimination: boolean;
 }
 
 export interface OutPlayer {
@@ -62,6 +66,10 @@ export interface GridRushState {
     bonusCell: number;
     /** Joueurs encore en lice. */
     alive: string[];
+    /** Manches prévues d'un duel (partie lancée à 2, scores cumulés), 0 sinon. */
+    duelRounds: number;
+    /** Duel : points cumulés des manches terminées, par joueur. Vide hors duel. */
+    totals: Record<string, number>;
     /** Joueurs sortis, dans l'ordre de sortie. */
     out: OutPlayer[];
     /** Nom de chaque joueur passé par la partie, même partis. */

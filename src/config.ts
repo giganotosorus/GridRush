@@ -6,6 +6,8 @@ export const CONFIG = {
     roundMs: 60_000,
     /** Durée du récap entre deux manches (et du récap final). */
     recapMs: 15_000,
+    /** Une partie lancée à 2 se joue en ce nombre de manches au moins, scores cumulés (égalité : une de plus). */
+    duelRounds: 2,
     /** Fréquence d'envoi de l'état aux joueurs (bot.mode syncMs). */
     syncMs: 100,
 
@@ -25,8 +27,10 @@ export const CONFIG = {
         maxSameLetter: 3,
         /** La case bonus touche au moins ce nombre de voyelles, pour qu'elle serve à quelque chose. */
         bonusMinVowelNeighbors: 2,
-        /** Un Q a toujours un U à côté. */
-        qNeedsU: true,
+        /** Dans une langue qui a des U, chaque Q tiré devient une case « Qu » (voir src/shared/qu.ts). */
+        quTile: true,
+        /** Au plus ce nombre de cases Qu par grille (chacune double les formes à essayer). */
+        maxQuTiles: 1,
         /** Tirages au-delà desquels on garde la dernière grille même imparfaite. */
         maxAttempts: 10_000,
     },

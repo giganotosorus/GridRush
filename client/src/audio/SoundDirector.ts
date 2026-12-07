@@ -1,4 +1,5 @@
 import type { GridRushState, Phase, WordResult } from "../../../src/shared/protocol.ts";
+import { letterCount } from "../../../src/shared/qu.ts";
 import type { GameSounds } from "./GameSounds.ts";
 
 /** Secondes de fin de manche pendant lesquelles on entend un tic. */
@@ -56,7 +57,7 @@ export class SoundDirector {
     }
 
     public onResult(result: WordResult): void {
-        if (result.ok) this.sounds.wordFound(result.path.length, result.bonus);
+        if (result.ok) this.sounds.wordFound(letterCount(result.word), result.bonus);
         else this.sounds.rejected();
     }
 

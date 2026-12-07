@@ -10,6 +10,7 @@ import { LetterStats } from "../src/lang/LetterStats.ts";
 import type { LetterStatsProvider } from "../src/lang/LetterStatsProvider.ts";
 import type { FrequencyFile } from "../src/lang/frequency.types.ts";
 import type { GridRushState, GridRushView, WordResult } from "../src/shared/protocol.ts";
+import { letterCount } from "../src/shared/qu.ts";
 
 const frequencies = JSON.parse(
     readFileSync(path.join(import.meta.dirname, "..", "data", "letter-frequencies.json"), "utf8"),
@@ -182,7 +183,8 @@ test("partie complète : manches, élimination du dernier, gagnant", async () =>
     const bad = await game.submit("c", PATHS[2]!, false);
     assert.equal(!bad.ok && bad.reason, "notAWord");
     // La case bonus est tirée au hasard : le score attendu en tient compte.
-    const points = (cells: number[]) => Scoring.pointsFor(cells.length, cells.includes(game.state.bonusCell));
+    const points = (cells: number[]) =>
+        Scoring.pointsFor(letterCount(cells.map((cell) => game.state.grid[cell]).join("")), cells.includes(game.state.bonusCell));
     assert.equal(game.state.scores["a"], points(PATHS[0]!) + points(PATHS[4]!));
     assert.equal(game.view("a").words.length, 2);
     assert.equal(game.view("c").words.length, 0);
@@ -253,6 +255,55 @@ test("passer spectateur en pleine manche = abandon ; les spectateurs ne jouent p
     assert.equal(game.state.phase, "playing", "il reste 2 joueurs : on continue");
 });
 
+test("duel : 2 manches, c'est le total qui compte", async () => {
+    const game = setup(["a", "b"]);
+    await flush();
+    await game.start();
+    assert.equal(game.state.duelRounds, CONFIG.duelRounds);
+
+    // manche 1 : b marque beaucoup (au moins 10 pts), personne n'est éliminé
+    game.advance(CONFIG.countdownMs);
+    for (const cells of PATHS) await game.submit("b", cells);
+    const b1 = game.state.scores["b"]!;
+    game.advance(CONFIG.roundMs);
+    assert.equal(game.state.recap!.noElimination, true);
+    assert.ok(game.state.recap!.players.every((p) => !p.eliminated));
+    assert.deepEqual(game.state.alive.sort(), ["a", "b"]);
+    assert.equal(game.state.winner, null);
+    assert.deepEqual(game.state.totals, { a: 0, b: b1 });
+
+    // manche 2 : a gagne la manche (3 cases : 9 pts au plus) mais b reste devant au total
+    game.advance(CONFIG.recapMs + CONFIG.countdownMs);
+    assert.equal(game.state.round, 2);
+    await game.submit("a", PATHS[0]!);
+    const a2 = game.state.scores["a"]!;
+    assert.ok(a2 < b1);
+    game.advance(CONFIG.roundMs);
+    assert.deepEqual(game.state.totals, { a: a2, b: b1 });
+    assert.deepEqual(game.state.recap!.players.map((p) => [p.sid, p.total]), [["b", b1], ["a", a2]], "récap classé au total");
+    assert.equal(game.state.recap!.players[1]!.eliminated, true);
+    assert.equal(game.state.winner, "b");
+    game.advance(CONFIG.recapMs);
+    await flush();
+    assert.deepEqual(game.ended, [["b", "a"]]);
+});
+
+test("duel : égalité au total → une manche de plus", async () => {
+    const game = setup(["a", "b"]);
+    await flush();
+    await game.start();
+    game.advance(CONFIG.countdownMs + CONFIG.roundMs);
+    assert.equal(game.state.recap!.tie, false, "manche 1 : pas d'égalité annoncée, personne ne pouvait sortir");
+    game.advance(CONFIG.recapMs + CONFIG.countdownMs + CONFIG.roundMs);
+    assert.equal(game.state.recap!.tie, true);
+    assert.equal(game.state.winner, null);
+    game.advance(CONFIG.recapMs + CONFIG.countdownMs);
+    assert.equal(game.state.round, 3);
+    await game.submit("a", PATHS[0]!);
+    game.advance(CONFIG.roundMs);
+    assert.equal(game.state.winner, "a");
+});
+
 test("partie solo : une manche puis fin", async () => {
     const game = setup(["a"]);
     await flush();
@@ -285,7 +336,9 @@ test("chemin truqué ou trop court refusé", async () => {
     });
     const forged = game.emitted[before]!.data as WordResult;
     assert.equal(!forged.ok && forged.reason, "badPath");
-    const short = await game.submit("a", [0, 1]);
+    // Deux cases voisines sans case Qu (sinon QU+A ferait déjà 3 lettres).
+    const pair = [[0, 1], [2, 3], [8, 9], [10, 11]].find((cells) => cells.every((cell) => game.state.grid[cell]!.length === 1))!;
+    const short = await game.submit("a", pair);
     assert.equal(!short.ok && short.reason, "tooShort");
     const jump = await game.submit("a", [0, 2, 3]);
     assert.equal(!jump.ok && jump.reason, "badPath");

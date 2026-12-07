@@ -1,20 +1,52 @@
+import { CONFIG } from "../config.ts";
 import type { OutPlayer } from "../shared/protocol.ts";
 
 /**
  * La progression d'une partie : qui est encore en lice, qui est sorti et quand.
  * Seul en démarrant, un joueur joue une manche et la partie s'arrête.
+ * À deux en démarrant (duel), personne n'est éliminé avant la manche CONFIG.duelRounds,
+ * et c'est le total des manches jouées qui départage.
  */
 export class Tournament {
     private readonly aliveSet: Set<string>;
     private readonly outList: OutPlayer[];
     private roundNumber: number;
     private readonly solo: boolean;
+    public readonly duel: boolean;
+    /** Points cumulés des manches terminées, par joueur. */
+    private readonly totalsMap: Map<string, number>;
 
-    constructor(players: Iterable<string>, out: OutPlayer[] = [], round = 0) {
+    constructor(players: Iterable<string>, out: OutPlayer[] = [], round = 0, totals: Record<string, number> = {}) {
         this.aliveSet = new Set(players);
         this.outList = [...out];
         this.roundNumber = round;
-        this.solo = this.aliveSet.size + this.outList.length === 1;
+        const started = this.aliveSet.size + this.outList.length;
+        this.solo = started === 1;
+        this.duel = started === 2;
+        this.totalsMap = new Map(Object.entries(totals));
+    }
+
+    /** Manches prévues d'un duel, 0 hors duel. */
+    public get duelRounds(): number {
+        return this.duel ? CONFIG.duelRounds : 0;
+    }
+
+    /** La manche en cours peut éliminer quelqu'un (en duel : pas avant la dernière manche prévue). */
+    public get canEliminate(): boolean {
+        return this.roundNumber >= this.duelRounds;
+    }
+
+    /** Ajoute les scores d'une manche terminée aux totaux. */
+    public addRound(scores: ReadonlyArray<{ sid: string; score: number }>): void {
+        for (const { sid, score } of scores) this.totalsMap.set(sid, this.totalOf(sid) + score);
+    }
+
+    public totalOf(sid: string): number {
+        return this.totalsMap.get(sid) ?? 0;
+    }
+
+    public get totals(): Record<string, number> {
+        return Object.fromEntries(this.totalsMap);
     }
 
     public get round(): number {

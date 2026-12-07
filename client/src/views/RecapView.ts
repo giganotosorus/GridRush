@@ -27,8 +27,11 @@ export class RecapView extends Component<HTMLDivElement> {
         this.renderedMe = me;
         const t = this.i18n;
         this.title.textContent = t.t("recapTitle", { n: recap.round });
-        this.note.textContent = recap.tie ? t.t("tie") : "";
-        this.note.hidden = !recap.tie;
+        const duel = state.duelRounds > 0;
+        if (recap.tie) this.note.textContent = t.t(duel ? "duelTie" : "tie");
+        else if (recap.noElimination) this.note.textContent = t.t("duelNote", { n: state.duelRounds });
+        else this.note.textContent = "";
+        this.note.hidden = this.note.textContent === "";
         this.players.replaceChildren(
             ...recap.players.map((player, index) => {
                 const classes = ["recap-player"];
@@ -45,6 +48,7 @@ export class RecapView extends Component<HTMLDivElement> {
                         h("span", { class: "name", text: player.name }),
                         player.eliminated && h("span", { class: "tag", text: t.t("eliminated") }),
                         h("span", { class: "points", text: t.points(player.score) }),
+                        player.total !== null && h("span", { class: "total", text: t.t("total", { pts: t.points(player.total) }) }),
                     ),
                     h("ul", { class: "words" }, ...[...player.words].sort((a, b) => b.points - a.points || a.word.localeCompare(b.word)).map((word) => WordListView.chip(word))),
                 );

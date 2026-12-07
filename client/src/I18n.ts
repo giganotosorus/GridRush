@@ -3,6 +3,7 @@ import type { RejectReason } from "../../src/shared/protocol.ts";
 const FR = {
     title: "GridRush",
     round: "Manche {n}",
+    roundOf: "Manche {n}/{total}",
     waitingTitle: "En attente de la partie",
     waitingText: "Relie des lettres voisines (diagonales comprises) pour former des mots. Chaque case ne sert qu'une fois par mot.",
     rulesPoints: "Points",
@@ -10,6 +11,8 @@ const FR = {
     rulesLettersMore: "{n} lettres et +",
     rulesBonus: "Passer par la case dorée : +{n}",
     rulesElimination: "À la fin de chaque manche, le dernier est éliminé, jusqu'à ce qu'il n'en reste qu'un.",
+    rulesDuel: "À 2 joueurs : {n} manches, les scores s'additionnent.",
+    rulesQu: "La case Qu vaut QU ou Q : QUI, CINQ, COQS.",
     preparing: "Préparation de la grille…",
     getReady: "Prêt ?",
     unsupportedTitle: "Langue non prise en charge",
@@ -24,6 +27,9 @@ const FR = {
     recapTitle: "Récap de la manche {n}",
     eliminated: "Éliminé",
     tie: "Égalité à la dernière place : personne n'est éliminé.",
+    duelNote: "Duel en {n} manches : les scores s'additionnent.",
+    duelTie: "Égalité au total : une manche de plus.",
+    total: "total {pts}",
     nextRoundIn: "Manche suivante dans {s} s",
     endIn: "Fin de la partie dans {s} s",
     winner: "{name} remporte la partie !",
@@ -49,6 +55,7 @@ type Dictionary = typeof FR;
 const EN: Dictionary = {
     title: "GridRush",
     round: "Round {n}",
+    roundOf: "Round {n}/{total}",
     waitingTitle: "Waiting for the game",
     waitingText: "Link neighbouring letters (diagonals included) to make words. Each tile can be used once per word.",
     rulesPoints: "Points",
@@ -56,6 +63,8 @@ const EN: Dictionary = {
     rulesLettersMore: "{n}+ letters",
     rulesBonus: "Go through the golden tile: +{n}",
     rulesElimination: "At the end of each round the last player is eliminated, until only one remains.",
+    rulesDuel: "With 2 players: {n} rounds, scores add up.",
+    rulesQu: "The Qu tile counts as QU or Q: QUIT, IRAQI.",
     preparing: "Preparing the grid…",
     getReady: "Get ready!",
     unsupportedTitle: "Language not supported",
@@ -70,6 +79,9 @@ const EN: Dictionary = {
     recapTitle: "Round {n} recap",
     eliminated: "Eliminated",
     tie: "Tie for last place: nobody is eliminated.",
+    duelNote: "{n}-round duel: scores add up.",
+    duelTie: "Tied on total: one more round.",
+    total: "total {pts}",
     nextRoundIn: "Next round in {s} s",
     endIn: "Game ends in {s} s",
     winner: "{name} wins the game!",
@@ -107,6 +119,11 @@ export class I18n {
     /** « 1 pt », « 6 pts ». */
     public points(n: number): string {
         return this.t(Math.abs(n) === 1 ? "pt" : "pts", { n });
+    }
+
+    /** « Manche 2 », ou « Manche 1/2 » pendant les manches prévues d'un duel. */
+    public round(round: number, duelRounds: number): string {
+        return round <= duelRounds ? this.t("roundOf", { n: round, total: duelRounds }) : this.t("round", { n: round });
     }
 
     public reject(reason: RejectReason): string {

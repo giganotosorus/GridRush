@@ -28,10 +28,12 @@ Autres commandes : `npm test`, `npm run typecheck`, `npm run freq` (voir plus ba
 - Le mot est jugé par le serveur Word Bomb dans la langue du joueur. Un mot accepté sans ses accents compte aussi (les dictionnaires du jeu sont déjà sans accents pour la plupart des langues).
 - Case dorée : +3 si le chemin passe par elle (la même lettre ailleurs ne donne rien). Sa lettre est tirée dans le quart le plus rare de l'alphabet et n'apparaît qu'une fois dans la grille.
 - Si plusieurs joueurs trouvent le même mot, chacun marque.
+- Case « Qu » : dans une langue qui a des U, un Q est toujours collé à son U sur la même case. Elle vaut QU ou Q seul, n'importe où dans le mot (QUI, CINQ, COQS) : le client fait juger les formes une par une (en fin de mot, Q seul d'abord, puisqu'aucun mot ne finit par QU), et la première acceptée compte. Les points et le minimum de 3 lettres comptent les lettres du mot accepté (QUE = 3 lettres sur 2 cases).
 - Une manche : 3 s de compte à rebours, 90 s de jeu, 15 s de récap. Le score repart de 0 à chaque manche.
 - Le dernier de la manche est éliminé ; en cas d'égalité à la dernière place, personne ne l'est. Les éliminés regardent la suite.
 - Un joueur qui quitte ou passe spectateur en cours de partie abandonne. S'il ne reste qu'un joueur, il gagne tout de suite.
 - Seul au départ : une manche, puis fin.
+- À deux au départ (duel) : 2 manches, scores additionnés. Personne n'est éliminé après la 1re ; après la 2e, le plus petit total sort. Égalité au total : une manche de plus. Le duel final d'une partie à 3 ou plus reste en une manche.
 - Un joueur qui arrive en cours de partie regarde jusqu'à la suivante.
 - Langues : seulement celles à alphabet latin. Ailleurs, le client affiche « Langue non prise en charge ».
 
@@ -59,7 +61,7 @@ Les sons suivent le volume de jeu de Word Bomb (`wb.volume`). Le bouton haut-par
 
 - Langue présente dans ce fichier : lettres tirées selon leur fréquence. Seules sont gardées les lettres latines qui pèsent au moins 0,05 % des occurrences, pour écarter le bruit (kanas dans le dico anglais, W en français…).
 - Langue absente : tirage uniforme parmi les lettres de `bot.words.info`. Pour choisir la lettre bonus, la rareté est estimée une fois par `bot.words.count` (environ 26 appels) et gardée dans `data/estimated-frequencies.json`.
-- Une grille est retirée tant qu'elle n'a pas entre 4 et 8 voyelles, qu'elle a plus de 3 fois une même lettre, un Q sans U voisin, ou une case bonus qui touche moins de 2 voyelles.
+- Une grille est retirée tant qu'elle n'a pas entre 4 et 8 voyelles, qu'elle a plus de 3 fois une même lettre, plus d'une case Qu, ou une case bonus qui touche moins de 2 voyelles.
 
 Tous les réglages sont dans `src/config.ts`.
 
@@ -70,6 +72,7 @@ src/
   main.ts, App.ts          connexion et enregistrement du mode (bot.mode)
   config.ts                durées et règles de génération
   shared/protocol.ts       état public, vue privée et évènements, partagés avec le client
+  shared/qu.ts             la case Qu et les formes d'un mot, partagées avec le client
   game/GridRushGame.ts     une salle : phases, minuteurs, reflet dans game.state / game.view
   game/Tournament.ts       joueurs en lice, sortis, classement final
   game/Round.ts            une manche : jugement des mots, classement

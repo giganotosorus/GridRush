@@ -1,11 +1,12 @@
 import { Grid } from "../grid/Grid.ts";
 import { MIN_WORD_LENGTH, type FoundWord, type WordResult } from "../shared/protocol.ts";
+import { letterCount } from "../shared/qu.ts";
 import { PlayerRound } from "./PlayerRound.ts";
 import { Scoring } from "./Scoring.ts";
 
 /** Une soumission telle que le serveur Word Bomb nous la remet, déjà jugée par le dictionnaire. */
 export interface Submission {
-    /** Ce que le client a envoyé : les lettres des cases du chemin. */
+    /** Ce que le client a envoyé : les lettres des cases du chemin (une case Qu en QU ou en Q). */
     typed: string;
     /** Le chemin, non vérifié (vient du client). */
     path: unknown;
@@ -62,15 +63,17 @@ export class Round {
         const player = this.players.get(sid);
         if (!player) return { ok: false, word: typed, reason: "notPlaying", path };
 
-        const word = this.grid.wordFromPath(submission.path);
-        // Le mot envoyé doit être exactement celui du chemin : sinon le client triche ou est désynchronisé.
-        if (word === null || word !== typed) return { ok: false, word: typed, reason: "badPath", path };
-        if (path.length < MIN_WORD_LENGTH) return { ok: false, word, reason: "tooShort", path };
+        const forms = this.grid.formsFromPath(submission.path);
+        // Le mot envoyé doit être un de ceux du chemin : sinon le client triche ou est désynchronisé.
+        if (forms === null || !forms.includes(typed)) return { ok: false, word: typed, reason: "badPath", path };
+        const word = typed;
+        const length = letterCount(word);
+        if (length < MIN_WORD_LENGTH) return { ok: false, word, reason: "tooShort", path };
         if (player.has(word)) return { ok: false, word, reason: "alreadyFound", path };
         if (!submission.inDictionary) return { ok: false, word, reason: "notAWord", path };
 
         const bonus = this.grid.usesBonus(path);
-        const points = Scoring.pointsFor(path.length, bonus);
+        const points = Scoring.pointsFor(length, bonus);
         player.add({ word, points, bonus }, submission.at);
         return { ok: true, word, points, bonus, path };
     }

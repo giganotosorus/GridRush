@@ -1,5 +1,6 @@
 import { BONUS_POINTS, MIN_WORD_LENGTH } from "../../../src/shared/protocol.ts";
 import { Scoring } from "../../../src/game/Scoring.ts";
+import { CONFIG } from "../../../src/config.ts";
 import type { I18n } from "../I18n.ts";
 import { h } from "../util/dom.ts";
 import { Component } from "./Component.ts";
@@ -31,9 +32,10 @@ export class MessageView extends Component<HTMLDivElement> {
     }
 
     /** Avant une manche : compte à rebours (ou préparation si la fin n'est pas encore connue). */
-    public countdown(round: number, msLeft: number | null): void {
-        if (msLeft === null) this.set(this.i18n.t("round", { n: round }), this.i18n.t("preparing"), "", false);
-        else this.set(this.i18n.t("round", { n: round }), this.i18n.t("getReady"), String(Math.max(1, Math.ceil(msLeft / 1000))), false);
+    public countdown(round: number, duelRounds: number, msLeft: number | null): void {
+        const title = this.i18n.round(round, duelRounds);
+        if (msLeft === null) this.set(title, this.i18n.t("preparing"), "", false);
+        else this.set(title, this.i18n.t("getReady"), String(Math.max(1, Math.ceil(msLeft / 1000))), false);
     }
 
     private set(title: string, text: string, big: string, rules: boolean): void {
@@ -56,7 +58,9 @@ export class MessageView extends Component<HTMLDivElement> {
             h("h3", { text: t.t("rulesPoints") }),
             h("ul", { class: "rules-table", attrs: { "data-min": String(MIN_WORD_LENGTH) } }, ...rows),
             h("p", { class: "rules-bonus", text: t.t("rulesBonus", { n: BONUS_POINTS }) }),
+            h("p", { class: "rules-note", text: t.t("rulesQu") }),
             h("p", { class: "rules-elim", text: t.t("rulesElimination") }),
+            h("p", { class: "rules-note", text: t.t("rulesDuel", { n: CONFIG.duelRounds }) }),
         );
     }
 }

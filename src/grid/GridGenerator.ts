@@ -1,6 +1,7 @@
 import { CONFIG } from "../config.ts";
 import { Alphabet } from "../lang/Alphabet.ts";
 import type { LetterStats } from "../lang/LetterStats.ts";
+import { QU_TILE } from "../shared/qu.ts";
 import { Random } from "../util/Random.ts";
 import { Grid } from "./Grid.ts";
 
@@ -8,17 +9,21 @@ import { Grid } from "./Grid.ts";
  * Génère des grilles équilibrées pour une langue :
  * - la lettre bonus est tirée dans le quart le plus rare de l'alphabet et n'apparaît qu'une fois ;
  * - les 15 autres cases sont tirées selon la fréquence des lettres (uniformément pour une langue sans dico) ;
+ * - dans une langue qui a des U, un Q tiré devient une case « Qu » ;
  * - on retire tant que la grille n'a pas entre 4 et 8 voyelles, a plus de 3 fois une même lettre,
- *   a un Q sans U à côté ou une case bonus qui touche moins de 2 voyelles.
+ *   plus d'une case Qu ou une case bonus qui touche moins de 2 voyelles.
  */
 export class GridGenerator {
     private readonly stats: LetterStats;
     private readonly random: Random;
     private readonly rules = CONFIG.grid;
+    /** Les Q deviennent des cases Qu. */
+    private readonly quTiles: boolean;
 
     constructor(stats: LetterStats, random: Random = new Random()) {
         this.stats = stats;
         this.random = random;
+        this.quTiles = this.rules.quTile && stats.share("U") > 0;
     }
 
     public generate(): Grid {
@@ -35,9 +40,14 @@ export class GridGenerator {
         const bonusCell = this.random.int(Grid.CELLS);
         const letters: string[] = [];
         for (let cell = 0; cell < Grid.CELLS; cell++) {
-            letters.push(cell === bonusCell ? bonusLetter : this.stats.draw(this.random, exclude));
+            letters.push(this.tile(cell === bonusCell ? bonusLetter : this.stats.draw(this.random, exclude)));
         }
         return new Grid(letters, bonusCell);
+    }
+
+    /** Ce qu'affiche la case pour une lettre tirée. */
+    private tile(letter: string): string {
+        return this.quTiles && letter === "Q" ? QU_TILE : letter;
     }
 
     /** Vérifie toutes les règles d'équilibre. Publique pour les tests. */
@@ -52,12 +62,7 @@ export class GridGenerator {
         const bonusVowels = Grid.neighbors(grid.bonusCell).filter((cell) => Alphabet.isVowel(grid.letterAt(cell))).length;
         if (bonusVowels < this.rules.bonusMinVowelNeighbors) return false;
 
-        if (this.rules.qNeedsU && this.stats.share("U") > 0) {
-            for (let cell = 0; cell < Grid.CELLS; cell++) {
-                if (grid.letterAt(cell) !== "Q") continue;
-                if (!Grid.neighbors(cell).some((other) => grid.letterAt(other) === "U")) return false;
-            }
-        }
+        if ((counts.get(QU_TILE) ?? 0) > this.rules.maxQuTiles) return false;
         return true;
     }
 }

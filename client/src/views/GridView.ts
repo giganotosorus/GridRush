@@ -1,4 +1,5 @@
 import { BONUS_POINTS, GRID_SIZE } from "../../../src/shared/protocol.ts";
+import { QU_TILE } from "../../../src/shared/qu.ts";
 import { h, svg } from "../util/dom.ts";
 import { Component } from "./Component.ts";
 
@@ -65,7 +66,9 @@ export class GridView extends Component<HTMLDivElement> {
         const hidden = letters.length !== CELLS;
         this.board.classList.toggle("hidden-grid", hidden);
         this.cells.forEach((cell, i) => {
-            cell.querySelector(".letter")!.textContent = hidden ? "" : (letters[i] ?? "");
+            const tile = hidden ? "" : (letters[i] ?? "");
+            cell.querySelector(".letter")!.textContent = tile === QU_TILE ? "Qu" : tile;
+            cell.classList.toggle("digraph", tile.length > 1);
             const isBonus = !hidden && i === bonusCell;
             cell.classList.toggle("bonus", isBonus);
             cell.dataset["badge"] = isBonus ? `+${BONUS_POINTS}` : "";
