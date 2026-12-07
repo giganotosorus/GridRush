@@ -32,8 +32,8 @@ export class MessageView extends Component<HTMLDivElement> {
     }
 
     /** Avant une manche : compte à rebours (ou préparation si la fin n'est pas encore connue). */
-    public countdown(round: number, duelRounds: number, msLeft: number | null): void {
-        const title = this.i18n.round(round, duelRounds);
+    public countdown(round: number, msLeft: number | null): void {
+        const title = this.i18n.round(round);
         if (msLeft === null) this.set(title, this.i18n.t("preparing"), "", false);
         else this.set(title, this.i18n.t("getReady"), String(Math.max(1, Math.ceil(msLeft / 1000))), false);
     }
@@ -60,7 +60,7 @@ export class MessageView extends Component<HTMLDivElement> {
             h("p", { class: "rules-bonus", text: t.t("rulesBonus", { n: BONUS_POINTS }) }),
             h("p", { class: "rules-note", text: t.t("rulesQu") }),
             h("p", { class: "rules-elim", text: t.t("rulesElimination") }),
-            h("p", { class: "rules-note", text: t.t("rulesDuel", { n: CONFIG.duelRounds }) }),
+            h("p", { class: "rules-note", text: t.t("rulesDuel", { n: CONFIG.duelWins }) }),
         );
     }
 }

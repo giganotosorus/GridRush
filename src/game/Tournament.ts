@@ -4,8 +4,8 @@ import type { OutPlayer } from "../shared/protocol.ts";
 /**
  * La progression d'une partie : qui est encore en lice, qui est sorti et quand.
  * Seul en démarrant, un joueur joue une manche et la partie s'arrête.
- * À deux en démarrant (duel), personne n'est éliminé avant la manche CONFIG.duelRounds,
- * et c'est le total des manches jouées qui départage.
+ * À deux en démarrant (duel), chaque manche se gagne au score de la manche (les points ne se cumulent pas) :
+ * le premier à CONFIG.duelWins manches gagnées l'emporte, une manche à égalité ne compte pour personne.
  */
 export class Tournament {
     private readonly aliveSet: Set<string>;
@@ -13,40 +13,49 @@ export class Tournament {
     private roundNumber: number;
     private readonly solo: boolean;
     public readonly duel: boolean;
-    /** Points cumulés des manches terminées, par joueur. */
-    private readonly totalsMap: Map<string, number>;
+    /** Manches gagnées, par joueur. */
+    private readonly winsMap: Map<string, number>;
 
-    constructor(players: Iterable<string>, out: OutPlayer[] = [], round = 0, totals: Record<string, number> = {}) {
+    constructor(players: Iterable<string>, out: OutPlayer[] = [], round = 0, wins: Record<string, number> = {}) {
         this.aliveSet = new Set(players);
         this.outList = [...out];
         this.roundNumber = round;
         const started = this.aliveSet.size + this.outList.length;
         this.solo = started === 1;
         this.duel = started === 2;
-        this.totalsMap = new Map(Object.entries(totals));
+        this.winsMap = new Map(Object.entries(wins));
     }
 
-    /** Manches prévues d'un duel, 0 hors duel. */
-    public get duelRounds(): number {
-        return this.duel ? CONFIG.duelRounds : 0;
+    /** Manches à gagner pour remporter un duel, 0 hors duel. */
+    public get duelWins(): number {
+        return this.duel ? CONFIG.duelWins : 0;
     }
 
-    /** La manche en cours peut éliminer quelqu'un (en duel : pas avant la dernière manche prévue). */
-    public get canEliminate(): boolean {
-        return this.roundNumber >= this.duelRounds;
+    /**
+     * Enregistre une manche de duel terminée : le meilleur score de la manche la gagne.
+     * Renvoie le gagnant de la manche, ou null si égalité en tête.
+     */
+    public addRound(scores: ReadonlyArray<{ sid: string; score: number }>): string | null {
+        const best = Math.max(...scores.map((player) => player.score));
+        const top = scores.filter((player) => player.score === best);
+        if (top.length !== 1) return null;
+        const winner = top[0]!.sid;
+        this.winsMap.set(winner, this.winsOf(winner) + 1);
+        return winner;
     }
 
-    /** Ajoute les scores d'une manche terminée aux totaux. */
-    public addRound(scores: ReadonlyArray<{ sid: string; score: number }>): void {
-        for (const { sid, score } of scores) this.totalsMap.set(sid, this.totalOf(sid) + score);
+    public winsOf(sid: string): number {
+        return this.winsMap.get(sid) ?? 0;
     }
 
-    public totalOf(sid: string): number {
-        return this.totalsMap.get(sid) ?? 0;
+    public get wins(): Record<string, number> {
+        return Object.fromEntries(this.winsMap);
     }
 
-    public get totals(): Record<string, number> {
-        return Object.fromEntries(this.totalsMap);
+    /** Duel : le joueur qui a atteint le nombre de manches à gagner, s'il y en a un. */
+    public get duelChampion(): string | null {
+        if (!this.duel) return null;
+        return this.alive.find((sid) => this.winsOf(sid) >= this.duelWins) ?? null;
     }
 
     public get round(): number {

@@ -33,7 +33,7 @@ Autres commandes : `npm test`, `npm run typecheck`, `npm run freq` (voir plus ba
 - Le dernier de la manche est éliminé ; en cas d'égalité à la dernière place, personne ne l'est. Les éliminés regardent la suite.
 - Un joueur qui quitte ou passe spectateur en cours de partie abandonne. S'il ne reste qu'un joueur, il gagne tout de suite.
 - Seul au départ : une manche, puis fin.
-- À deux au départ (duel) : 2 manches, scores additionnés. Personne n'est éliminé après la 1re ; après la 2e, le plus petit total sort. Égalité au total : une manche de plus. Le duel final d'une partie à 3 ou plus reste en une manche.
+- À deux au départ (duel) : les points ne se cumulent pas d'une manche à l'autre. Le meilleur score de la manche la gagne (égalité : elle ne compte pour personne) ; le premier à 2 manches gagnées l'emporte (`CONFIG.duelWins`). Le duel final d'une partie à 3 ou plus reste en une manche.
 - Un joueur qui arrive en cours de partie regarde jusqu'à la suivante.
 - Langues : seulement celles à alphabet latin. Ailleurs, le client affiche « Langue non prise en charge ».
 

@@ -6,8 +6,8 @@ export const CONFIG = {
     roundMs: 60_000,
     /** Durée du récap entre deux manches (et du récap final). */
     recapMs: 15_000,
-    /** Une partie lancée à 2 se joue en ce nombre de manches au moins, scores cumulés (égalité : une de plus). */
-    duelRounds: 2,
+    /** Une partie lancée à 2 se gagne au premier qui remporte ce nombre de manches (points non cumulés). */
+    duelWins: 2,
     /** Fréquence d'envoi de l'état aux joueurs (bot.mode syncMs). */
     syncMs: 100,
 

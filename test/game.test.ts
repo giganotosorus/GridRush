@@ -10,6 +10,7 @@ import { Scoring } from "../src/game/Scoring.ts";
 import { Round } from "../src/game/Round.ts";
 import { EliminationPolicy } from "../src/game/EliminationPolicy.ts";
 import { Tournament } from "../src/game/Tournament.ts";
+import { CONFIG } from "../src/config.ts";
 import { Random } from "../src/util/Random.ts";
 import { QU_TILE, wordForms } from "../src/shared/qu.ts";
 import type { FrequencyFile } from "../src/lang/frequency.types.ts";
@@ -143,13 +144,19 @@ test("tournoi : abandons et partie solo", () => {
 
     const duel = new Tournament(["a", "b"]);
     assert.equal(duel.duel, true);
+    assert.equal(duel.duelWins, CONFIG.duelWins);
     duel.nextRound();
-    assert.equal(duel.canEliminate, false, "duel : pas d'élimination en manche 1");
-    duel.addRound([{ sid: "a", score: 5 }, { sid: "b", score: 8 }]);
+    assert.equal(duel.addRound([{ sid: "a", score: 5 }, { sid: "b", score: 8 }]), "b");
+    assert.equal(duel.duelChampion, null);
     duel.nextRound();
-    assert.equal(duel.canEliminate, true);
-    duel.addRound([{ sid: "a", score: 10 }, { sid: "b", score: 1 }]);
-    assert.deepEqual(duel.totals, { a: 15, b: 9 });
+    assert.equal(duel.addRound([{ sid: "a", score: 4 }, { sid: "b", score: 4 }]), null, "égalité : la manche ne compte pour personne");
+    duel.nextRound();
+    assert.equal(duel.addRound([{ sid: "a", score: 10 }, { sid: "b", score: 1 }]), "a");
+    assert.deepEqual(duel.wins, { b: 1, a: 1 });
+    assert.equal(duel.duelChampion, null);
+    duel.nextRound();
+    duel.addRound([{ sid: "a", score: 1 }, { sid: "b", score: 30 }]);
+    assert.equal(duel.duelChampion, "b");
     assert.equal(new Tournament(["a", "b", "c"]).duel, false);
 
     const solo = new Tournament(["a"]);

@@ -100,6 +100,7 @@ html, body {
 .score .name { grid-area: name; font-weight: 600; max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .score .points { grid-area: points; font-weight: 800; font-size: 1.1rem; font-variant-numeric: tabular-nums; }
 .score .count { grid-area: count; color: var(--muted); font-size: 0.75rem; }
+.score .wins { grid-column: 3; grid-row: 1 / span 2; align-self: center; color: var(--gold); font-size: 0.8rem; letter-spacing: 2px; }
 
 .banner {
     margin: 0;
@@ -247,7 +248,7 @@ html, body {
 .recap-player .rank { color: var(--muted); }
 .recap-player .name { font-weight: 700; }
 .recap-player .points { margin-left: auto; font-weight: 800; }
-.recap-player .total { color: var(--muted); font-weight: 700; font-variant-numeric: tabular-nums; }
+.recap-player .wins { color: var(--gold); letter-spacing: 2px; }
 .tag { padding: 1px 8px; border-radius: 999px; background: var(--ko); color: #fff; font-size: 0.75rem; font-weight: 700; }
 
 .final-subtitle { margin: 12px 0 6px; color: var(--muted); font-size: 1rem; text-align: center; }

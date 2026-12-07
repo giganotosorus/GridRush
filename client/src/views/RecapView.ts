@@ -2,6 +2,7 @@ import type { GridRushState, RoundRecap } from "../../../src/shared/protocol.ts"
 import type { I18n } from "../I18n.ts";
 import { h } from "../util/dom.ts";
 import { Component } from "./Component.ts";
+import { HeaderView } from "./HeaderView.ts";
 import { WordListView } from "./WordListView.ts";
 
 /** Récap d'une manche : les mots de chaque joueur, le score, l'éliminé, et le temps avant la suite. */
@@ -27,9 +28,9 @@ export class RecapView extends Component<HTMLDivElement> {
         this.renderedMe = me;
         const t = this.i18n;
         this.title.textContent = t.t("recapTitle", { n: recap.round });
-        const duel = state.duelRounds > 0;
+        const duel = state.duelWins > 0;
         if (recap.tie) this.note.textContent = t.t(duel ? "duelTie" : "tie");
-        else if (recap.noElimination) this.note.textContent = t.t("duelNote", { n: state.duelRounds });
+        else if (recap.noElimination) this.note.textContent = t.t("duelNote", { name: recap.players[0]?.name ?? "?", n: state.duelWins });
         else this.note.textContent = "";
         this.note.hidden = this.note.textContent === "";
         this.players.replaceChildren(
@@ -48,7 +49,7 @@ export class RecapView extends Component<HTMLDivElement> {
                         h("span", { class: "name", text: player.name }),
                         player.eliminated && h("span", { class: "tag", text: t.t("eliminated") }),
                         h("span", { class: "points", text: t.points(player.score) }),
-                        player.total !== null && h("span", { class: "total", text: t.t("total", { pts: t.points(player.total) }) }),
+                        player.wins !== null && HeaderView.winDots(player.wins, state.duelWins, t.t("wins", { n: player.wins })),
                     ),
                     h("ul", { class: "words" }, ...[...player.words].sort((a, b) => b.points - a.points || a.word.localeCompare(b.word)).map((word) => WordListView.chip(word))),
                 );

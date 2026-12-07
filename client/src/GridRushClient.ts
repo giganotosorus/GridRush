@@ -216,7 +216,7 @@ export class GridRushClient {
         const now = this.wb.now();
         this.header.tick(state, now);
         this.director.onTick(state, now);
-        if (state.phase === "countdown") this.message.countdown(state.round, state.duelRounds, state.phaseEndsAt > 0 ? state.phaseEndsAt - now : null);
+        if (state.phase === "countdown") this.message.countdown(state.round, state.phaseEndsAt > 0 ? state.phaseEndsAt - now : null);
         if (state.phase === "recap") this.recap.tick(state, now);
     }
 

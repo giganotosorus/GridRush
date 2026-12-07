@@ -68,8 +68,8 @@ export class GridRushGame {
             grid: [],
             bonusCell: -1,
             alive: [],
-            duelRounds: 0,
-            totals: {},
+            duelWins: 0,
+            wins: {},
             out: [],
             names: {},
             scores: {},
@@ -183,7 +183,7 @@ export class GridRushGame {
             return;
         }
         this.tournament = new Tournament(players.map((player) => player.sid));
-        this.state.duelRounds = this.tournament.duelRounds;
+        this.state.duelWins = this.tournament.duelWins;
         this.log(`partie lancée avec ${players.length} joueur(s)`);
         this.startCountdown();
     }
@@ -227,23 +227,20 @@ export class GridRushGame {
     private finishRound(): void {
         const tournament = this.tournament!;
         const round = this.round!;
-        let standings = round.standings();
-        tournament.addRound(standings);
-        // En duel, le classement de la manche suit le total (à total égal, celui de la manche).
-        if (tournament.duel) standings = [...standings].sort((a, b) => tournament.totalOf(b.sid) - tournament.totalOf(a.sid));
+        const standings = round.standings();
         const decision = this.decideElimination(tournament, standings);
         for (const sid of decision.eliminated) tournament.eliminate(sid, this.nameOf(sid));
 
         const recap: RoundRecap = {
             round: round.number,
             tie: decision.tie,
-            noElimination: !tournament.canEliminate,
+            noElimination: tournament.duel && decision.eliminated.length === 0 && !decision.tie,
             players: standings.map((standing) => ({
                 sid: standing.sid,
                 name: this.nameOf(standing.sid),
                 score: standing.score,
                 words: standing.words,
-                total: tournament.duel ? tournament.totalOf(standing.sid) : null,
+                wins: tournament.duel ? tournament.winsOf(standing.sid) : null,
                 eliminated: decision.eliminated.includes(standing.sid),
             })),
         };
@@ -251,7 +248,7 @@ export class GridRushGame {
         const state = this.state;
         state.phase = "recap";
         state.recap = recap;
-        if (tournament.duel) state.totals = tournament.totals;
+        if (tournament.duel) state.wins = tournament.wins;
         state.alive = tournament.alive;
         state.out = tournament.out;
         state.winner = tournament.isDecided(true) ? tournament.winner : null;
@@ -263,11 +260,18 @@ export class GridRushGame {
         this.schedule(CONFIG.recapMs, () => (tournament.isDecided(true) ? this.finishMatch() : this.startCountdown()));
     }
 
-    /** Hors duel : le dernier de la manche sort. En duel : personne avant la dernière manche prévue, puis le plus petit total. */
+    /**
+     * Hors duel : le dernier de la manche sort.
+     * En duel : le meilleur score gagne la manche (égalité : elle ne compte pour personne),
+     * et l'autre sort quand le gagnant atteint le nombre de manches à gagner.
+     */
     private decideElimination(tournament: Tournament, standings: readonly Standing[]): EliminationDecision {
         if (!tournament.duel) return this.elimination.decide(standings);
-        if (!tournament.canEliminate) return { eliminated: [], tie: false };
-        return this.elimination.decide(standings.map((standing) => ({ sid: standing.sid, score: tournament.totalOf(standing.sid) })));
+        const roundWinner = tournament.addRound(standings);
+        if (roundWinner === null) return { eliminated: [], tie: standings.length > 1 };
+        const champion = tournament.duelChampion;
+        if (champion === null) return { eliminated: [], tie: false };
+        return { eliminated: standings.map((standing) => standing.sid).filter((sid) => sid !== champion), tie: false };
     }
 
     private finishMatch(): void {
@@ -291,8 +295,8 @@ export class GridRushGame {
     private resume(): void {
         const state = this.state;
         const present = (sid: string) => this.game.players.has(sid);
-        this.tournament = new Tournament(state.alive, state.out, state.round, state.totals ?? {});
-        state.duelRounds = this.tournament.duelRounds;
+        this.tournament = new Tournament(state.alive, state.out, state.round, state.wins ?? {});
+        state.duelWins = this.tournament.duelWins;
         // Les joueurs partis pendant l'absence du process abandonnent.
         for (const sid of state.alive) if (!present(sid)) this.tournament.leave(sid, this.nameOf(sid));
         state.alive = this.tournament.alive;
