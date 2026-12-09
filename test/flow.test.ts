@@ -9,7 +9,8 @@ import { Grid } from "../src/grid/Grid.ts";
 import { LetterStats } from "../src/lang/LetterStats.ts";
 import type { LetterStatsProvider } from "../src/lang/LetterStatsProvider.ts";
 import type { FrequencyFile } from "../src/lang/frequency.types.ts";
-import type { GridRushState, GridRushView, WordResult } from "../src/shared/protocol.ts";
+import { STOP_VOTE_INPUT, type GridRushState, type GridRushView, type ModeId, type WordResult } from "../src/shared/protocol.ts";
+import type { GridSolver } from "../src/words/GridSolver.ts";
 import { letterCount } from "../src/shared/qu.ts";
 
 const frequencies = JSON.parse(
@@ -33,7 +34,10 @@ class FakeGame {
     public language = "fr-FR";
     public state = {} as GridRushState;
     public readonly players = new Map<string, FakePlayer>();
+    public options: { mode: ModeId } = { mode: "classic" };
+    /** Classement de chaque partie terminée ([] : annulée par abort). */
     public readonly ended: string[][] = [];
+    public readonly endScores: Array<Record<string, number> | undefined> = [];
     public readonly emitted: Array<{ name: string; data: unknown; to: string }> = [];
     private readonly views = new Map<string, GridRushView>();
     private readonly listeners = new Map<string, Array<(payload: never) => unknown>>();
@@ -78,9 +82,30 @@ class FakeGame {
         return true;
     }
 
-    async end(ranking: Iterable<string>): Promise<void> {
-        this.ended.push([...ranking]);
+    async end(result: { ranking: Iterable<string>; scores?: Record<string, number> }): Promise<void> {
+        const ranking = [...result.ranking];
+        if (ranking.length === 0) throw new Error("INVALID");
+        this.ended.push(ranking);
+        this.endScores.push(result.scores);
         await this.stop();
+    }
+
+    async abort(): Promise<void> {
+        this.ended.push([]);
+        this.endScores.push(undefined);
+        await this.stop();
+    }
+
+    /** L'hôte change les options (entre deux parties). */
+    async setOptions(options: { mode: ModeId }): Promise<void> {
+        const previous = this.options;
+        this.options = options;
+        await this.fire("options", { options, previous });
+    }
+
+    /** Une entrée envoyée par le client (wb.send). */
+    async input(sid: string, name: string, data: unknown): Promise<void> {
+        await this.fire("input", { player: this.players.get(sid), name, data });
     }
 
     /** Avance l'horloge en déclenchant les minuteurs dans l'ordre. */
@@ -140,11 +165,14 @@ class FakeGame {
     }
 }
 
-function setup(players: string[]): FakeGame {
+const NO_SOLVER: GridSolver = { solve: async () => null };
+
+function setup(players: string[], options: { mode?: ModeId; solver?: GridSolver } = {}): FakeGame {
     const fake = new FakeGame();
+    fake.options = { mode: options.mode ?? "classic" };
     const stats = LetterStats.fromCounts("fr-FR", frequencies.languages["fr-FR"]!.letters, { weighted: true, source: "dictionary" })!;
     const letters = { get: async () => stats } as unknown as LetterStatsProvider;
-    new GridRushGame(fake as unknown as Game, letters);
+    new GridRushGame(fake as unknown as Game, letters, options.solver ?? NO_SOLVER);
     for (const sid of players) void fake.join(sid, sid.toUpperCase());
     return fake;
 }
@@ -351,4 +379,136 @@ test("chemin truqué ou trop court refusé", async () => {
     const jump = await game.submit("a", [0, 2, 3]);
     assert.equal(!jump.ok && jump.reason, "badPath");
     assert.equal(game.state.scores["a"], 0);
+});
+
+// ───────────────────────── Mode infini ─────────────────────────
+
+const stop = (game: FakeGame, sid: string, on = true) => game.input(sid, STOP_VOTE_INPUT, { stop: on });
+
+test("options : le lobby suit le mode choisi, la partie garde celui du lancement", async () => {
+    const game = setup(["a", "b"]);
+    await flush();
+    assert.equal(game.state.mode, "classic");
+    await game.setOptions({ mode: "endless" });
+    assert.equal(game.state.mode, "endless");
+    await game.start();
+    assert.equal(game.state.mode, "endless");
+    assert.equal(game.state.duelWins, 0, "pas de duel en mode infini");
+});
+
+test("infini : pas de limite de temps, fin au vote, classement au score", async () => {
+    const game = setup(["a", "b", "c"], { mode: "endless" });
+    await flush();
+    await game.start();
+    game.advance(CONFIG.countdownMs);
+    assert.equal(game.state.phase, "playing");
+    assert.equal(game.state.phaseEndsAt, 0, "pas de fin programmée");
+    assert.deepEqual(game.state.stopVotes, []);
+    assert.equal(game.state.progress, null, "pas de liste : pas de progression");
+
+    await game.submit("b", PATHS[0]!);
+    await game.submit("b", PATHS[4]!);
+    await game.submit("a", PATHS[1]!);
+    game.advance(10 * CONFIG.roundMs);
+    assert.equal(game.state.phase, "playing", "toujours en cours bien après la durée classique");
+
+    await stop(game, "a");
+    assert.deepEqual(game.state.stopVotes, ["a"]);
+    await stop(game, "a", false);
+    assert.deepEqual(game.state.stopVotes, [], "un vote se retire");
+    await stop(game, "a");
+    await stop(game, "c");
+    assert.equal(game.state.phase, "recap", "2 votes sur 3 : plus de la moitié");
+    assert.equal(game.state.recap!.missed, null, "mots manqués inconnus sans liste");
+    assert.ok(game.state.recap!.players.every((p) => !p.eliminated && p.wins === null));
+    assert.equal(game.state.recap!.players[0]!.sid, "b");
+    assert.equal(game.state.winner, "b");
+    assert.equal(game.state.stopVotes, null);
+
+    game.advance(CONFIG.recapMs);
+    await flush();
+    assert.equal(game.state.phase, "over");
+    assert.deepEqual(game.ended[0]!.slice(0, 2), ["b", "a"]);
+    assert.equal(game.ended[0]!.length, 3);
+    assert.equal(game.endScores[0]!["b"], game.state.recap!.players[0]!.score, "scores sur l'écran de résultats");
+});
+
+test("infini : un départ ne fait pas gagner, mais compte pour le vote ; seul, on peut finir", async () => {
+    const game = setup(["a", "b"], { mode: "endless" });
+    await flush();
+    await game.start();
+    game.advance(CONFIG.countdownMs);
+    await stop(game, "a");
+    assert.equal(game.state.phase, "playing", "1 vote sur 2 ne suffit pas");
+    await game.leave("b");
+    await flush();
+    assert.equal(game.state.phase, "recap", "a reste seul et avait déjà voté");
+    game.advance(CONFIG.recapMs);
+    await flush();
+    assert.deepEqual(game.ended, [["a"]]);
+});
+
+test("infini : tout le monde part, partie annulée", async () => {
+    const game = setup(["a"], { mode: "endless" });
+    await flush();
+    await game.start();
+    game.advance(CONFIG.countdownMs);
+    await game.leave("a");
+    await flush();
+    assert.equal(game.state.phase, "over");
+    assert.deepEqual(game.ended, [[]], "abort : personne à classer");
+});
+
+/** Une liste de mots pour la grille : les mots des chemins donnés. */
+function solverFor(paths: number[][]): GridSolver {
+    return { solve: async (grid) => paths.map((cells) => cells.map((cell) => grid.letters[cell]).join("")) };
+}
+
+test("infini avec liste : progression, fin quand tout est trouvé", async () => {
+    const game = setup(["a", "b"], { mode: "endless", solver: solverFor([PATHS[0]!, PATHS[2]!]) });
+    await flush();
+    await game.start();
+    await flush();
+    game.advance(CONFIG.countdownMs);
+    await flush();
+    const total = game.state.progress!.total;
+    assert.ok(total >= 1);
+    assert.deepEqual(game.state.progress, { found: 0, total });
+
+    await game.submit("a", PATHS[0]!);
+    if (total > 1) {
+        assert.deepEqual(game.state.progress, { found: 1, total });
+        assert.equal(game.state.phase, "playing");
+        await game.submit("b", PATHS[2]!);
+    }
+    assert.equal(game.state.phase, "recap", "tous les mots trouvés, à plusieurs");
+    assert.deepEqual(game.state.recap!.missed, []);
+});
+
+test("infini avec liste : finie au vote avant, le récap montre les mots manqués", async () => {
+    const game = setup(["a"], { mode: "endless", solver: solverFor([PATHS[0]!, PATHS[2]!]) });
+    await flush();
+    await game.start();
+    game.advance(CONFIG.countdownMs);
+    await flush();
+    const words = new Set([PATHS[0]!, PATHS[2]!].map((cells) => cells.map((cell) => game.state.grid[cell]).join("")));
+    await stop(game, "a");
+    assert.equal(game.state.phase, "recap");
+    assert.deepEqual(game.state.recap!.missed, [...words].sort((x, y) => x.localeCompare(y, "fr-FR")));
+});
+
+test("classique : le vote est ignoré, pas de liste demandée", async () => {
+    let asked = 0;
+    const game = setup(["a", "b", "c"], { solver: { solve: async () => (asked++, ["X"]) } });
+    await flush();
+    await game.start();
+    game.advance(CONFIG.countdownMs);
+    await flush();
+    assert.equal(game.state.stopVotes, null);
+    await stop(game, "a");
+    await stop(game, "b");
+    assert.equal(game.state.phase, "playing");
+    assert.equal(asked, 0);
+    game.advance(CONFIG.roundMs);
+    assert.equal(game.state.recap!.missed, null);
 });

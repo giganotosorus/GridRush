@@ -14,6 +14,23 @@
  */
 export type Phase = "waiting" | "countdown" | "playing" | "recap" | "over" | "unsupported";
 
+/**
+ * Les modes de jeu, choisis par l'hôte dans les réglages de la salle (option « mode »).
+ * Ajouter un mode : son id ici, sa règle dans src/modes/, son affichage dans client/src/modes.ts.
+ */
+export const MODE_IDS = ["classic", "endless"] as const;
+export type ModeId = (typeof MODE_IDS)[number];
+export const DEFAULT_MODE: ModeId = "classic";
+
+export function isModeId(value: unknown): value is ModeId {
+    return typeof value === "string" && (MODE_IDS as readonly string[]).includes(value);
+}
+
+/** Le mode d'une valeur venue de l'état ou des options ; le mode par défaut pour une valeur inconnue (ancien état). */
+export function modeIdOf(value: unknown): ModeId {
+    return isModeId(value) ? value : DEFAULT_MODE;
+}
+
 /** Un mot placé par un joueur. */
 export interface FoundWord {
     word: string;
@@ -41,6 +58,17 @@ export interface RoundRecap {
     tie: boolean;
     /** Duel pas encore joué : personne n'a assez de manches gagnées, personne n'est éliminé. */
     noElimination: boolean;
+    /**
+     * Les mots de la grille que personne n'a placés, triés. Vide : tous ont été trouvés.
+     * null : le mode n'en a pas besoin, ou la liste des mots de la grille n'est pas connue (pas de GridSolver pour la langue).
+     */
+    missed: string[] | null;
+}
+
+/** Les mots de la grille placés par au moins un joueur, quand la liste des mots de la grille est connue. */
+export interface GridProgress {
+    found: number;
+    total: number;
 }
 
 export interface OutPlayer {
@@ -56,6 +84,8 @@ export interface GridRushState {
     /** Compteur de parties de la salle (game.match) auquel cet état appartient. */
     match: number;
     phase: Phase;
+    /** Mode de la partie en cours, ou celui choisi pour la prochaine pendant l'attente. */
+    mode: ModeId;
     language: string;
     round: number;
     /** Fin de la phase en cours sur l'horloge partagée (wb.now()), 0 sans limite. */
@@ -78,6 +108,10 @@ export interface GridRushState {
     scores: Record<string, number>;
     /** Nombre de mots placés dans la manche en cours, par joueur en lice. */
     wordCounts: Record<string, number>;
+    /** Joueurs qui ont voté pour finir la manche en cours. null : le mode n'a pas ce vote, ou hors manche. */
+    stopVotes: string[] | null;
+    /** Progression collective sur la grille. null : la liste des mots de la grille n'est pas connue. */
+    progress: GridProgress | null;
     /** Récap de la dernière manche jouée (phases recap et over). */
     recap: RoundRecap | null;
     winner: string | null;
@@ -92,6 +126,14 @@ export interface GridRushView {
 /** Données envoyées avec wb.submit : le chemin tracé, en index de cases. */
 export interface SubmitData {
     path: number[];
+}
+
+/** Entrée (wb.send) du vote pour finir la manche, dans les modes qui l'ont. */
+export const STOP_VOTE_INPUT = "stop";
+
+/** Données de STOP_VOTE_INPUT : true pour voter, false pour retirer son vote. */
+export interface StopVoteData {
+    stop: boolean;
 }
 
 export type RejectReason = "notAWord" | "alreadyFound" | "tooShort" | "badPath" | "notPlaying";

@@ -1,9 +1,10 @@
 import type { GridRushState } from "../../../src/shared/protocol.ts";
 import type { I18n } from "../I18n.ts";
+import { modeUi } from "../modes.ts";
 import { h } from "../util/dom.ts";
 import { Component } from "./Component.ts";
 
-/** En haut : la manche, le temps restant, et le score en direct de chaque joueur en lice (en duel : ses manches gagnées). */
+/** En haut : la manche (ou la progression sur la grille), le temps restant, et le score en direct de chaque joueur en lice (en duel : ses manches gagnées). */
 export class HeaderView extends Component<HTMLElement> {
     private readonly i18n: I18n;
     private readonly round = h("span", { class: "round" });
@@ -34,7 +35,10 @@ export class HeaderView extends Component<HTMLElement> {
 
     public render(state: GridRushState, me: string | null, now: number): void {
         const active = state.phase === "countdown" || state.phase === "playing" || state.phase === "recap";
-        this.round.textContent = state.round > 0 && state.phase !== "waiting" ? this.i18n.round(state.round) : "";
+        const parts: string[] = [];
+        if (state.round > 0 && state.phase !== "waiting" && modeUi(state.mode).numberedRounds) parts.push(this.i18n.round(state.round));
+        if (state.progress && (state.phase === "playing" || state.phase === "recap")) parts.push(this.i18n.t("progress", { found: state.progress.found, total: state.progress.total }));
+        this.round.textContent = parts.join(" · ");
         if (state.phaseEndsAt !== this.phaseEndsAt) {
             this.phaseEndsAt = state.phaseEndsAt;
             this.phaseLength = Math.max(1, state.phaseEndsAt - now);

@@ -9,11 +9,32 @@ Mode de jeu Word Bomb (application « Game mode », client dessiné) : une grill
 3. `npm install`, puis :
    - `npm start` : construit le client et lance l'application.
    - `npm run dev` : pareil, mais le client est reconstruit et renvoyé aux salles ouvertes à chaque sauvegarde.
-4. Dans une salle Word Bomb, l'hôte choisit le mode App, puis GridRush.
+4. Dans une salle Word Bomb, l'hôte choisit le mode App, puis GridRush, et le **Mode** (Classique ou Infini) dans les réglages de la salle.
 
 Autres commandes : `npm test`, `npm run typecheck`, `npm run freq` (voir plus bas).
 
-## Règles
+## Modes
+
+L'hôte choisit le mode dans les réglages de la salle avant la partie (option `mode`, déclarée avec `bot.mode({ options })`). Le lobby montre les règles du mode choisi.
+
+- **Classique** : manches chronométrées, élimination du dernier (détail plus bas).
+- **Infini** : une seule grille, sans limite de temps ni élimination. Chaque joueur en lice a un bouton « Terminer » (un second clic retire le vote) ; la partie finit quand plus de la moitié des joueurs en lice a voté (`CONFIG.endlessStopShare`), ou quand il ne reste personne. Un départ ne fait pas gagner les autres. Classement au score, affiché aussi sur l'écran de résultats de Word Bomb. Quand une liste de mots sera branchée (voir plus bas), la partie finira aussi quand tous les mots de la grille auront été placés, l'en-tête montrera la progression (12/87 mots) et le récap les mots que personne n'a trouvés.
+
+### Ajouter un mode
+
+1. Son id dans `MODE_IDS` (`src/shared/protocol.ts`).
+2. Une classe qui implémente `GameMode` (`src/modes/GameMode.ts`), ajoutée à `MODES` (`src/modes/index.ts`) : elle apparaît dans les réglages de la salle. Le mode répond à ce qui change d'un mode à l'autre : durée de manche (ou aucune), fin anticipée (`isRoundOver`), élimination (`closeRound`), fin de partie (`isDecided`), classement et scores (`result`), et s'il veut le vote « Terminer » (`stopVote`) ou la liste des mots de la grille (`needsSolutions`).
+3. Son affichage dans `client/src/modes.ts` (règles du lobby, manches numérotées, classement final au score) et ses textes dans `client/src/I18n.ts`.
+
+Le vote, la progression et les mots manqués s'affichent tout seuls dès que l'état les contient (`stopVotes`, `progress`, `recap.missed`). D'autres réglages (durée, lettre interdite…) s'ajoutent dans `GAME_OPTIONS` (8 au plus) et se lisent dans `game.options`.
+
+### Brancher une liste de mots
+
+Word Bomb ne donne pas de dictionnaire aux applications. `src/words/GridSolver.ts` définit ce qu'il faut fournir : pour une grille et une langue, tous les mots qu'elle permet de placer (ou `null` sans liste pour cette langue). Pour l'instant, `NoGridSolver` renvoie toujours `null` ; il suffit d'en écrire un autre et de le mettre à la place dans `src/App.ts`. Les mots sont demandés pendant le compte à rebours, seulement pour les modes qui en ont besoin.
+
+Les mots sont toujours jugés par le serveur Word Bomb : un mot de la liste que son dictionnaire refuse ne pourra jamais être placé, et la partie ne finira alors que par le vote. Mieux vaut une liste qui ne contient que des mots que Word Bomb accepte.
+
+## Règles du mode classique
 
 | Lettres | Points |
 |---|---|
@@ -71,11 +92,13 @@ Tous les réglages sont dans `src/config.ts`.
 src/
   main.ts, App.ts          connexion et enregistrement du mode (bot.mode)
   config.ts                durées et règles de génération
-  shared/protocol.ts       état public, vue privée et évènements, partagés avec le client
+  modes/                   un fichier par mode (GameMode), la liste des modes et les options de la salle
+  words/GridSolver.ts      les mots d'une grille (liste à brancher)
+  shared/protocol.ts       état public, vue privée, évènements et ids des modes, partagés avec le client
   shared/qu.ts             la case Qu et les formes d'un mot, partagées avec le client
-  game/GridRushGame.ts     une salle : phases, minuteurs, reflet dans game.state / game.view
-  game/Tournament.ts       joueurs en lice, sortis, classement final
-  game/Round.ts            une manche : jugement des mots, classement
+  game/GridRushGame.ts     une salle : phases, minuteurs, reflet dans game.state / game.view ; les règles viennent du mode
+  game/Tournament.ts       joueurs en lice, sortis, manches gagnées, classement du mode classique
+  game/Round.ts            une manche : jugement des mots, classement, votes pour terminer, mots de la grille
   game/PlayerRound.ts      les mots d'un joueur dans une manche
   game/EliminationPolicy.ts qui est éliminé
   game/Scoring.ts          barème
@@ -85,10 +108,11 @@ src/
 client/
   public/                  index.html, style.css
   src/GridRushClient.ts    contrôleur : wb → vues
-  src/views/               en-tête et scores, grille (glisser), mot en cours, mots, récap, fin, bouton muet
+  src/modes.ts             ce qui s'affiche différemment selon le mode
+  src/views/               en-tête et scores, grille (glisser), mot en cours, mots, récap, fin, bouton muet, vote « Terminer »
   src/audio/               sons (Web Audio)
 scripts/                   build du client (esbuild), mode dev, calcul des fréquences
-test/                      tests de la logique et d'une partie simulée
+test/                      tests de la logique, d'une partie simulée, et des modes sur le vrai HostedGame du SDK
 ```
 
 Le process est seul juge : le client envoie le mot et son chemin (`wb.submit(mot, { path })`), le process vérifie que le chemin est valide sur la grille et qu'il forme bien ce mot, puis applique le verdict du dictionnaire. Les mots d'un joueur restent dans sa vue privée pendant la manche, et ne deviennent publics qu'au récap.

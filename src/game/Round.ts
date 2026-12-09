@@ -29,6 +29,10 @@ export class Round {
     public readonly grid: Grid;
     private readonly language: string;
     private readonly players = new Map<string, PlayerRound>();
+    /** Tous les mots de la grille, si un GridSolver les a donnés. */
+    private solutions: ReadonlySet<string> | null = null;
+    /** Joueurs qui ont voté pour finir la manche (modes avec vote). */
+    private readonly stopVotes = new Set<string>();
 
     constructor(number: number, grid: Grid, language: string, players: Iterable<PlayerRound | string>) {
         this.number = number;
@@ -46,6 +50,70 @@ export class Round {
 
     public remove(sid: string): void {
         this.players.delete(sid);
+        this.stopVotes.delete(sid);
+    }
+
+    /** Joueurs encore dans la manche. */
+    public get size(): number {
+        return this.players.size;
+    }
+
+    // ── Vote pour finir la manche ──
+
+    /** Pose ou retire le vote d'un joueur de la manche. Renvoie false si rien n'a changé. */
+    public voteStop(sid: string, stop: boolean): boolean {
+        if (!this.players.has(sid) || this.stopVotes.has(sid) === stop) return false;
+        if (stop) this.stopVotes.add(sid);
+        else this.stopVotes.delete(sid);
+        return true;
+    }
+
+    public get stopVoters(): string[] {
+        return [...this.stopVotes];
+    }
+
+    // ── Mots de la grille (quand un GridSolver les connaît) ──
+
+    public setSolutions(words: Iterable<string>): void {
+        this.solutions = new Set([...words].map((word) => this.normalize(word)));
+    }
+
+    public get knowsSolutions(): boolean {
+        return this.solutions !== null;
+    }
+
+    /** Mots de la grille placés par au moins un joueur, sur le total. null sans liste. */
+    public progress(): { found: number; total: number } | null {
+        const solutions = this.solutions;
+        if (!solutions) return null;
+        const found = this.foundByAnyone();
+        let count = 0;
+        for (const word of solutions) if (found.has(word)) count++;
+        return { found: count, total: solutions.size };
+    }
+
+    /** Mots de la grille que personne n'a placés, triés. null sans liste. */
+    public missing(): string[] | null {
+        const solutions = this.solutions;
+        if (!solutions) return null;
+        const found = this.foundByAnyone();
+        return [...solutions].filter((word) => !found.has(word)).sort((a, b) => a.localeCompare(b, this.language));
+    }
+
+    /** Tous les mots de la grille ont été placés (faux sans liste). */
+    public allFound(): boolean {
+        const progress = this.progress();
+        return progress !== null && progress.found === progress.total;
+    }
+
+    private foundByAnyone(): Set<string> {
+        const found = new Set<string>();
+        for (const player of this.players.values()) for (const word of player.words) found.add(word.word);
+        return found;
+    }
+
+    private normalize(word: string): string {
+        return word.normalize("NFC").toLocaleUpperCase(this.language);
     }
 
     public scoreOf(sid: string): number {
@@ -59,7 +127,7 @@ export class Round {
     /** Juge un mot : chemin valide sur la grille, assez long, nouveau pour ce joueur et dans le dictionnaire. */
     public submit(sid: string, submission: Submission): WordResult {
         const path = Round.cleanPath(submission.path);
-        const typed = submission.typed.normalize("NFC").toLocaleUpperCase(this.language);
+        const typed = this.normalize(submission.typed);
         const player = this.players.get(sid);
         if (!player) return { ok: false, word: typed, reason: "notPlaying", path };
 

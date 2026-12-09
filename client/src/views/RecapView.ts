@@ -1,16 +1,18 @@
 import type { GridRushState, RoundRecap } from "../../../src/shared/protocol.ts";
 import type { I18n } from "../I18n.ts";
+import { modeUi } from "../modes.ts";
 import { h } from "../util/dom.ts";
 import { Component } from "./Component.ts";
 import { HeaderView } from "./HeaderView.ts";
 import { WordListView } from "./WordListView.ts";
 
-/** Récap d'une manche : les mots de chaque joueur, le score, l'éliminé, et le temps avant la suite. */
+/** Récap d'une manche : les mots de chaque joueur, le score, l'éliminé, les mots que personne n'a trouvés, et le temps avant la suite. */
 export class RecapView extends Component<HTMLDivElement> {
     private readonly i18n: I18n;
     private readonly title = h("h2", { class: "recap-title" });
     private readonly note = h("p", { class: "recap-note" });
     private readonly players = h("div", { class: "recap-players" });
+    private readonly missed = h("section", { class: "recap-missed" });
     private readonly footer = h("p", { class: "recap-footer" });
     private rendered: RoundRecap | null = null;
     private renderedMe: string | null = null;
@@ -18,7 +20,7 @@ export class RecapView extends Component<HTMLDivElement> {
     constructor(i18n: I18n) {
         super(h("div", { class: "panel recap" }));
         this.i18n = i18n;
-        this.el.append(this.title, this.note, this.players, this.footer);
+        this.el.append(this.title, this.note, this.players, this.missed, this.footer);
     }
 
     public render(state: GridRushState, me: string | null): void {
@@ -27,7 +29,8 @@ export class RecapView extends Component<HTMLDivElement> {
         this.rendered = recap;
         this.renderedMe = me;
         const t = this.i18n;
-        this.title.textContent = t.t("recapTitle", { n: recap.round });
+        this.title.textContent = modeUi(state.mode).numberedRounds ? t.t("recapTitle", { n: recap.round }) : t.t("recapTitleMatch");
+        this.renderMissed(recap.missed ?? null);
         const duel = state.duelWins > 0;
         if (recap.tie) this.note.textContent = t.t(duel ? "duelTie" : "tie");
         else if (recap.noElimination) this.note.textContent = t.t("duelNote", { name: recap.players[0]?.name ?? "?", n: state.duelWins });
@@ -54,6 +57,21 @@ export class RecapView extends Component<HTMLDivElement> {
                     h("ul", { class: "words" }, ...[...player.words].sort((a, b) => b.points - a.points || a.word.localeCompare(b.word)).map((word) => WordListView.chip(word))),
                 );
             }),
+        );
+    }
+
+    /** Les mots de la grille que personne n'a placés (null : inconnus, rien à montrer). */
+    private renderMissed(missed: string[] | null): void {
+        const t = this.i18n;
+        this.missed.hidden = missed === null;
+        if (missed === null) return;
+        if (missed.length === 0) {
+            this.missed.replaceChildren(h("p", { class: "recap-all-found", text: t.t("allFound") }));
+            return;
+        }
+        this.missed.replaceChildren(
+            h("h3", { text: t.t("missedTitle", { n: missed.length }) }),
+            h("ul", { class: "words" }, ...missed.map((word) => h("li", { class: "chip missed", text: word }))),
         );
     }
 

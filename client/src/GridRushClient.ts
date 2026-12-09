@@ -1,9 +1,20 @@
-import { MIN_WORD_LENGTH, WORD_EVENT, type GridRushState, type GridRushView, type SubmitData, type WordResult } from "../../src/shared/protocol.ts";
+import {
+    MIN_WORD_LENGTH,
+    STOP_VOTE_INPUT,
+    WORD_EVENT,
+    modeIdOf,
+    type GridRushState,
+    type GridRushView,
+    type StopVoteData,
+    type SubmitData,
+    type WordResult,
+} from "../../src/shared/protocol.ts";
 import { letterCount, wordForms } from "../../src/shared/qu.ts";
 import { GameSounds } from "./audio/GameSounds.ts";
 import { SoundDirector } from "./audio/SoundDirector.ts";
 import { SoundEngine } from "./audio/SoundEngine.ts";
 import { I18n } from "./I18n.ts";
+import { modeUi } from "./modes.ts";
 import { h } from "./util/dom.ts";
 import { FinalView } from "./views/FinalView.ts";
 import { GridView } from "./views/GridView.ts";
@@ -11,6 +22,7 @@ import { HeaderView } from "./views/HeaderView.ts";
 import { MessageView } from "./views/MessageView.ts";
 import { MuteButton } from "./views/MuteButton.ts";
 import { RecapView } from "./views/RecapView.ts";
+import { StopVoteButton } from "./views/StopVoteButton.ts";
 import { WordBar } from "./views/WordBar.ts";
 import { WordListView } from "./views/WordListView.ts";
 
@@ -45,6 +57,7 @@ export class GridRushClient {
     private readonly recap: RecapView;
     private readonly final: FinalView;
     private readonly words: WordListView;
+    private readonly stopVote: StopVoteButton;
     private readonly audio = new SoundEngine();
     private readonly sounds = new GameSounds(this.audio);
     private readonly director = new SoundDirector(this.sounds);
@@ -63,6 +76,8 @@ export class GridRushClient {
         this.recap = new RecapView(this.i18n);
         this.final = new FinalView(this.i18n);
         this.words = new WordListView(this.i18n);
+        this.stopVote = new StopVoteButton(this.i18n, (stop) => this.voteStop(stop));
+        this.header.addControl(this.stopVote.el);
         this.header.addControl(new MuteButton(this.i18n, (muted) => this.audio.setMuted(muted)).el);
 
         document.documentElement.lang = wb.language;
@@ -140,6 +155,11 @@ export class GridRushClient {
         this.wordBar.pending(attempt.shown);
     }
 
+    private voteStop(stop: boolean): void {
+        const data: StopVoteData = { stop };
+        this.wb.send(STOP_VOTE_INPUT, data);
+    }
+
     private onResult(result: WordResult): void {
         const attempt = this.attempt;
         if (attempt && result.word === attempt.current) {
@@ -162,7 +182,7 @@ export class GridRushClient {
         const now = this.wb.now();
         if (!state || !state.phase) {
             this.showPanel("message");
-            this.message.waiting();
+            this.message.waiting(modeIdOf(this.wb.options.mode));
             return;
         }
         const me = this.me;
@@ -170,6 +190,7 @@ export class GridRushClient {
         const playing = this.isPlaying(state);
 
         this.header.render(state, me, now);
+        this.stopVote.render(state, me);
         this.grid.setGrid(state.grid, state.bonusCell);
         this.grid.setEnabled(phase === "playing" && playing);
         this.words.render(this.myWords);
@@ -184,7 +205,7 @@ export class GridRushClient {
 
         switch (phase) {
             case "waiting":
-                this.message.waiting();
+                this.message.waiting(modeIdOf(state.mode));
                 this.showPanel("message");
                 break;
             case "unsupported":
@@ -216,7 +237,10 @@ export class GridRushClient {
         const now = this.wb.now();
         this.header.tick(state, now);
         this.director.onTick(state, now);
-        if (state.phase === "countdown") this.message.countdown(state.round, state.phaseEndsAt > 0 ? state.phaseEndsAt - now : null);
+        if (state.phase === "countdown") {
+            const title = modeUi(state.mode).numberedRounds ? this.i18n.round(state.round) : this.i18n.modeName(modeIdOf(state.mode));
+            this.message.countdown(title, state.phaseEndsAt > 0 ? state.phaseEndsAt - now : null);
+        }
         if (state.phase === "recap") this.recap.tick(state, now);
     }
 

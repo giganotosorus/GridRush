@@ -3,7 +3,9 @@ import { WordBomb, WordBombError } from "@wordbombio/sdk";
 import { CONFIG } from "./config.ts";
 import { GridRushGame } from "./game/GridRushGame.ts";
 import { LetterStatsProvider } from "./lang/LetterStatsProvider.ts";
+import { GAME_OPTIONS, type GameOptions } from "./modes/index.ts";
 import type { GridRushState, GridRushView } from "./shared/protocol.ts";
+import { NoGridSolver, type GridSolver } from "./words/GridSolver.ts";
 
 export interface AppOptions {
     /** Renvoie le client aux joueurs à chaque modification de client/dist (développement). */
@@ -17,6 +19,8 @@ export class GridRushApp {
 
     private readonly bot: WordBomb;
     private readonly letters: LetterStatsProvider;
+    /** Les mots de chaque grille, pour les modes qui en ont besoin. Pas encore de liste : remplacer ici. */
+    private readonly solver: GridSolver = new NoGridSolver();
 
     private constructor(bot: WordBomb) {
         this.bot = bot;
@@ -50,9 +54,12 @@ export class GridRushApp {
             console.error(`[GridRush] ${code} : ${error.message}`);
         });
 
-        bot.mode<GridRushState, GridRushView>({ client: GridRushApp.CLIENT_DIR, watch: options.watchClient, syncMs: CONFIG.syncMs }, (game) => {
-            new GridRushGame(game, this.letters);
-        });
+        bot.mode<GridRushState, GridRushView, GameOptions>(
+            { client: GridRushApp.CLIENT_DIR, watch: options.watchClient, syncMs: CONFIG.syncMs, options: GAME_OPTIONS },
+            (game) => {
+                new GridRushGame(game, this.letters, this.solver);
+            },
+        );
     }
 
     public async stop(): Promise<void> {

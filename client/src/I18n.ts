@@ -1,4 +1,4 @@
-import type { RejectReason } from "../../src/shared/protocol.ts";
+import type { ModeId, RejectReason } from "../../src/shared/protocol.ts";
 
 const FR = {
     title: "GridRush",
@@ -12,6 +12,13 @@ const FR = {
     rulesElimination: "À la fin de chaque manche, le dernier est éliminé, jusqu'à ce qu'il n'en reste qu'un.",
     rulesDuel: "À 2 joueurs : chaque manche se gagne au score, le premier à {n} manches gagnées l'emporte.",
     rulesQu: "La case Qu vaut QU ou Q : QUI, CINQ, COQS.",
+    rulesEndless: "Une seule grille, sans limite de temps ni élimination : le meilleur score gagne.",
+    rulesEndlessStop: "La partie se termine quand plus de la moitié des joueurs votent « Terminer ».",
+    modeLine: "Mode : {mode}",
+    stop: "Terminer",
+    stopVoted: "Annuler",
+    stopHint: "Vote pour terminer la partie (plus de la moitié des joueurs)",
+    progress: "{found}/{total} mots",
     preparing: "Préparation de la grille…",
     getReady: "Prêt ?",
     unsupportedTitle: "Langue non prise en charge",
@@ -24,6 +31,9 @@ const FR = {
     pts: "{n} pts",
     pt: "{n} pt",
     recapTitle: "Récap de la manche {n}",
+    recapTitleMatch: "Récap de la partie",
+    missedTitle: "Mots non trouvés ({n})",
+    allFound: "Tous les mots de la grille ont été trouvés !",
     eliminated: "Éliminé",
     tie: "Égalité à la dernière place : personne n'est éliminé.",
     duelNote: "{name} remporte la manche. Le premier à {n} manches gagnées l'emporte.",
@@ -36,10 +46,15 @@ const FR = {
     finalTitle: "Classement final",
     outEliminated: "éliminé manche {n}",
     outLeft: "a quitté (manche {n})",
+    left: "a quitté la partie",
     champion: "vainqueur",
     you: "toi",
     mute: "Couper les sons",
     unmute: "Activer les sons",
+    modes: {
+        classic: "Classique",
+        endless: "Infini",
+    } satisfies Record<ModeId, string>,
     reject: {
         notAWord: "pas dans le dictionnaire",
         alreadyFound: "déjà trouvé",
@@ -63,6 +78,13 @@ const EN: Dictionary = {
     rulesElimination: "At the end of each round the last player is eliminated, until only one remains.",
     rulesDuel: "With 2 players: the best score wins the round, first to {n} rounds wins.",
     rulesQu: "The Qu tile counts as QU or Q: QUIT, IRAQI.",
+    rulesEndless: "One grid, no time limit and no elimination: the best score wins.",
+    rulesEndlessStop: "The game ends when more than half of the players vote \"Finish\".",
+    modeLine: "Mode: {mode}",
+    stop: "Finish",
+    stopVoted: "Cancel",
+    stopHint: "Vote to finish the game (more than half of the players)",
+    progress: "{found}/{total} words",
     preparing: "Preparing the grid…",
     getReady: "Get ready!",
     unsupportedTitle: "Language not supported",
@@ -75,6 +97,9 @@ const EN: Dictionary = {
     pts: "{n} pts",
     pt: "{n} pt",
     recapTitle: "Round {n} recap",
+    recapTitleMatch: "Game recap",
+    missedTitle: "Words nobody found ({n})",
+    allFound: "Every word in the grid was found!",
     eliminated: "Eliminated",
     tie: "Tie for last place: nobody is eliminated.",
     duelNote: "{name} wins the round. First to {n} rounds wins.",
@@ -87,10 +112,15 @@ const EN: Dictionary = {
     finalTitle: "Final ranking",
     outEliminated: "eliminated in round {n}",
     outLeft: "left (round {n})",
+    left: "left the game",
     champion: "winner",
     you: "you",
     mute: "Mute sounds",
     unmute: "Unmute sounds",
+    modes: {
+        classic: "Classic",
+        endless: "Endless",
+    },
     reject: {
         notAWord: "not in the dictionary",
         alreadyFound: "already found",
@@ -121,6 +151,10 @@ export class I18n {
 
     public round(round: number): string {
         return this.t("round", { n: round });
+    }
+
+    public modeName(mode: ModeId): string {
+        return this.dictionary.modes[mode];
     }
 
     public reject(reason: RejectReason): string {
