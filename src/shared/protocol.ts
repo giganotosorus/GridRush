@@ -3,6 +3,8 @@
  * Uniquement des types et des constantes sans dépendance : le client l'importe aussi.
  */
 
+import type { GameMode } from "./options.ts";
+
 /**
  * Phases d'une partie :
  * - waiting     : pas de partie en cours (lobby de la salle).
@@ -10,26 +12,18 @@
  * - playing     : manche en cours.
  * - recap       : récap de la manche qui vient de finir, avant la suivante.
  * - over        : la partie est finie, le gagnant est connu.
- * - unsupported : la langue de la salle n'est pas jouable (alphabet non latin).
+ * - unsupported : la langue de la salle n'est pas jouable (voir UnsupportedReason).
+ *
+ * En mode infini, une seule « manche » : countdown → playing (sans limite de temps) → over.
  */
 export type Phase = "waiting" | "countdown" | "playing" | "recap" | "over" | "unsupported";
 
 /**
- * Les modes de jeu, choisis par l'hôte dans les réglages de la salle (option « mode »).
- * Ajouter un mode : son id ici, sa règle dans src/modes/, son affichage dans client/src/modes.ts.
+ * Pourquoi la salle n'est pas jouable :
+ * - alphabet   : la langue n'est pas à alphabet latin ;
+ * - dictionary : mode infini, mais pas de base de mots pour cette langue (ou pas de base du tout).
  */
-export const MODE_IDS = ["classic", "endless"] as const;
-export type ModeId = (typeof MODE_IDS)[number];
-export const DEFAULT_MODE: ModeId = "classic";
-
-export function isModeId(value: unknown): value is ModeId {
-    return typeof value === "string" && (MODE_IDS as readonly string[]).includes(value);
-}
-
-/** Le mode d'une valeur venue de l'état ou des options ; le mode par défaut pour une valeur inconnue (ancien état). */
-export function modeIdOf(value: unknown): ModeId {
-    return isModeId(value) ? value : DEFAULT_MODE;
-}
+export type UnsupportedReason = "alphabet" | "dictionary";
 
 /** Un mot placé par un joueur. */
 export interface FoundWord {
@@ -58,17 +52,6 @@ export interface RoundRecap {
     tie: boolean;
     /** Duel pas encore joué : personne n'a assez de manches gagnées, personne n'est éliminé. */
     noElimination: boolean;
-    /**
-     * Les mots de la grille que personne n'a placés, triés. Vide : tous ont été trouvés.
-     * null : le mode n'en a pas besoin, ou la liste des mots de la grille n'est pas connue (pas de GridSolver pour la langue).
-     */
-    missed: string[] | null;
-}
-
-/** Les mots de la grille placés par au moins un joueur, quand la liste des mots de la grille est connue. */
-export interface GridProgress {
-    found: number;
-    total: number;
 }
 
 export interface OutPlayer {
@@ -76,16 +59,45 @@ export interface OutPlayer {
     name: string;
     /** Manche à la fin de laquelle le joueur est sorti. */
     round: number;
-    reason: "eliminated" | "left";
+    /** gaveUp : mode infini, le joueur a abandonné (il reste classé). */
+    reason: "eliminated" | "left" | "gaveUp";
+}
+
+/** Mode infini : un mot possible de la grille et les joueurs qui l'ont trouvé. */
+export interface RevealWord {
+    word: string;
+    by: string[];
+}
+
+export interface RevealPlayer {
+    sid: string;
+    name: string;
+    /** Mots trouvés. */
+    count: number;
+    score: number;
+    /** A placé tous les mots. */
+    complete: boolean;
+    /** Comment le joueur a fini : tout placé, abandonné, parti, ou encore en jeu quand un autre a tout placé. */
+    status: "complete" | "gaveUp" | "left" | "playing";
+}
+
+/** Mode infini : la révélation de fin. */
+export interface Reveal {
+    /** Tous les mots possibles (ceux de la base, plus ceux acceptés pendant la partie), du plus long au plus court. */
+    words: RevealWord[];
+    /** Classement : au nombre de mots, puis aux points, puis au premier arrivé à son score. */
+    players: RevealPlayer[];
 }
 
 /** État public, vu par tous les joueurs et spectateurs de la salle. */
 export interface GridRushState {
     /** Compteur de parties de la salle (game.match) auquel cet état appartient. */
     match: number;
+    /** Mode de la partie en cours (ou de celle qui commencera, dans le lobby). */
+    mode: GameMode;
     phase: Phase;
-    /** Mode de la partie en cours, ou celui choisi pour la prochaine pendant l'attente. */
-    mode: ModeId;
+    /** Phase unsupported : pourquoi. null sinon. */
+    unsupported: UnsupportedReason | null;
     language: string;
     round: number;
     /** Fin de la phase en cours sur l'horloge partagée (wb.now()), 0 sans limite. */
@@ -94,7 +106,7 @@ export interface GridRushState {
     grid: string[];
     /** Index de la case bonus dans `grid`, -1 sans grille. */
     bonusCell: number;
-    /** Joueurs encore en lice. */
+    /** Joueurs encore en lice (mode infini : ceux qui cherchent encore). */
     alive: string[];
     /** Manches à gagner pour remporter un duel (partie lancée à 2), 0 sinon. */
     duelWins: number;
@@ -104,14 +116,16 @@ export interface GridRushState {
     out: OutPlayer[];
     /** Nom de chaque joueur passé par la partie, même partis. */
     names: Record<string, string>;
-    /** Score de la manche en cours, par joueur en lice. */
+    /** Score de la manche en cours, par joueur en lice (mode infini : par participant, abandons compris). */
     scores: Record<string, number>;
-    /** Nombre de mots placés dans la manche en cours, par joueur en lice. */
+    /** Nombre de mots placés dans la manche en cours, par joueur en lice (mode infini : par participant). */
     wordCounts: Record<string, number>;
-    /** Joueurs qui ont voté pour finir la manche en cours. null : le mode n'a pas ce vote, ou hors manche. */
-    stopVotes: string[] | null;
-    /** Progression collective sur la grille. null : la liste des mots de la grille n'est pas connue. */
-    progress: GridProgress | null;
+    /** Mode infini : nombre de mots possibles sur la grille (bouge quand la base apprend un mot ou en perd un). 0 sinon. */
+    total: number;
+    /** Mode infini : début de la phase playing sur l'horloge partagée, pour le chrono. 0 sinon. */
+    startedAt: number;
+    /** Mode infini : la révélation de fin (phase over). null sinon. */
+    reveal: Reveal | null;
     /** Récap de la dernière manche jouée (phases recap et over). */
     recap: RoundRecap | null;
     winner: string | null;
@@ -128,14 +142,6 @@ export interface SubmitData {
     path: number[];
 }
 
-/** Entrée (wb.send) du vote pour finir la manche, dans les modes qui l'ont. */
-export const STOP_VOTE_INPUT = "stop";
-
-/** Données de STOP_VOTE_INPUT : true pour voter, false pour retirer son vote. */
-export interface StopVoteData {
-    stop: boolean;
-}
-
 export type RejectReason = "notAWord" | "alreadyFound" | "tooShort" | "badPath" | "notPlaying";
 
 /** Évènement "word", envoyé au seul joueur qui a soumis le mot. */
@@ -144,6 +150,8 @@ export type WordResult =
     | { ok: false; word: string; reason: RejectReason; path: number[] };
 
 export const WORD_EVENT = "word";
+/** Input wb.send du mode infini : le joueur abandonne. */
+export const GIVE_UP_INPUT = "giveup";
 export const GRID_SIZE = 4;
 export const MIN_WORD_LENGTH = 3;
 export const BONUS_POINTS = 3;

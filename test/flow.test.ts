@@ -4,13 +4,16 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { CONFIG } from "../src/config.ts";
 import { Scoring } from "../src/game/Scoring.ts";
+import { Dictionaries } from "../src/dict/Dictionaries.ts";
+import { GridSolver } from "../src/dict/GridSolver.ts";
+import type { StoredLanguage, WordStore } from "../src/dict/WordDatabase.ts";
 import { GridRushGame, type Game } from "../src/game/GridRushGame.ts";
 import { Grid } from "../src/grid/Grid.ts";
 import { LetterStats } from "../src/lang/LetterStats.ts";
 import type { LetterStatsProvider } from "../src/lang/LetterStatsProvider.ts";
 import type { FrequencyFile } from "../src/lang/frequency.types.ts";
-import { STOP_VOTE_INPUT, type GridRushState, type GridRushView, type ModeId, type WordResult } from "../src/shared/protocol.ts";
-import type { GridSolver } from "../src/words/GridSolver.ts";
+import type { GameMode } from "../src/shared/options.ts";
+import { GIVE_UP_INPUT, type GridRushState, type GridRushView, type WordResult } from "../src/shared/protocol.ts";
 import { letterCount } from "../src/shared/qu.ts";
 
 const frequencies = JSON.parse(
@@ -32,10 +35,10 @@ class FakeGame {
     public started = false;
     public match = 0;
     public language = "fr-FR";
+    public options: { mode: GameMode } = { mode: "classic" };
     public state = {} as GridRushState;
     public readonly players = new Map<string, FakePlayer>();
-    public options: { mode: ModeId } = { mode: "classic" };
-    /** Classement de chaque partie terminée ([] : annulée par abort). */
+    /** Classement de chaque fin de partie ([] pour abort), et les scores envoyés. */
     public readonly ended: string[][] = [];
     public readonly endScores: Array<Record<string, number> | undefined> = [];
     public readonly emitted: Array<{ name: string; data: unknown; to: string }> = [];
@@ -83,9 +86,7 @@ class FakeGame {
     }
 
     async end(result: { ranking: Iterable<string>; scores?: Record<string, number> }): Promise<void> {
-        const ranking = [...result.ranking];
-        if (ranking.length === 0) throw new Error("INVALID");
-        this.ended.push(ranking);
+        this.ended.push([...result.ranking]);
         this.endScores.push(result.scores);
         await this.stop();
     }
@@ -96,16 +97,8 @@ class FakeGame {
         await this.stop();
     }
 
-    /** L'hôte change les options (entre deux parties). */
-    async setOptions(options: { mode: ModeId }): Promise<void> {
-        const previous = this.options;
-        this.options = options;
-        await this.fire("options", { options, previous });
-    }
-
-    /** Une entrée envoyée par le client (wb.send). */
-    async input(sid: string, name: string, data: unknown): Promise<void> {
-        await this.fire("input", { player: this.players.get(sid), name, data });
+    async input(sid: string, name: string): Promise<void> {
+        await this.fire("input", { player: this.players.get(sid), name, data: null });
     }
 
     /** Avance l'horloge en déclenchant les minuteurs dans l'ordre. */
@@ -165,14 +158,51 @@ class FakeGame {
     }
 }
 
-const NO_SOLVER: GridSolver = { solve: async () => null };
+/** Une base de mots en mémoire, qui note ce qu'on lui ajoute et retire. */
+class MemoryStore implements WordStore {
+    public readonly added: string[] = [];
+    public readonly removed: string[] = [];
+    private readonly locales: string[];
+    private readonly words: Array<Set<string>>;
 
-function setup(players: string[], options: { mode?: ModeId; solver?: GridSolver } = {}): FakeGame {
+    constructor(languages: Record<string, string[]>) {
+        this.locales = Object.keys(languages);
+        this.words = Object.values(languages).map((words) => new Set(words));
+    }
+
+    languages(): StoredLanguage[] {
+        return this.locales.map((locale, id) => ({ id, locale }));
+    }
+
+    wordsOf(id: number): string[] {
+        return [...this.words[id]!];
+    }
+
+    add(id: number, word: string): boolean {
+        if (this.words[id]!.has(word)) return false;
+        this.words[id]!.add(word);
+        this.added.push(word);
+        return true;
+    }
+
+    remove(id: number, word: string): boolean {
+        if (!this.words[id]!.delete(word)) return false;
+        this.removed.push(word);
+        return true;
+    }
+}
+
+interface SetupOptions {
+    mode?: GameMode;
+    store?: MemoryStore | null;
+}
+
+function setup(players: string[], options: SetupOptions = {}): FakeGame {
     const fake = new FakeGame();
     fake.options = { mode: options.mode ?? "classic" };
     const stats = LetterStats.fromCounts("fr-FR", frequencies.languages["fr-FR"]!.letters, { weighted: true, source: "dictionary" })!;
     const letters = { get: async () => stats } as unknown as LetterStatsProvider;
-    new GridRushGame(fake as unknown as Game, letters, options.solver ?? NO_SOLVER);
+    new GridRushGame(fake as unknown as Game, letters, new Dictionaries(options.store ?? null));
     for (const sid of players) void fake.join(sid, sid.toUpperCase());
     return fake;
 }
@@ -381,134 +411,118 @@ test("chemin truqué ou trop court refusé", async () => {
     assert.equal(game.state.scores["a"], 0);
 });
 
-// ───────────────────────── Mode infini ─────────────────────────
+// ───────────────────────── Base de mots et mode infini ─────────────────────────
 
-const stop = (game: FakeGame, sid: string, on = true) => game.input(sid, STOP_VOTE_INPUT, { stop: on });
-
-test("options : le lobby suit le mode choisi, la partie garde celui du lancement", async () => {
-    const game = setup(["a", "b"]);
-    await flush();
-    assert.equal(game.state.mode, "classic");
-    await game.setOptions({ mode: "endless" });
-    assert.equal(game.state.mode, "endless");
-    await game.start();
-    assert.equal(game.state.mode, "endless");
-    assert.equal(game.state.duelWins, 0, "pas de duel en mode infini");
-});
-
-test("infini : pas de limite de temps, fin au vote, classement au score", async () => {
-    const game = setup(["a", "b", "c"], { mode: "endless" });
-    await flush();
-    await game.start();
-    game.advance(CONFIG.countdownMs);
-    assert.equal(game.state.phase, "playing");
-    assert.equal(game.state.phaseEndsAt, 0, "pas de fin programmée");
-    assert.deepEqual(game.state.stopVotes, []);
-    assert.equal(game.state.progress, null, "pas de liste : pas de progression");
-
-    await game.submit("b", PATHS[0]!);
-    await game.submit("b", PATHS[4]!);
-    await game.submit("a", PATHS[1]!);
-    game.advance(10 * CONFIG.roundMs);
-    assert.equal(game.state.phase, "playing", "toujours en cours bien après la durée classique");
-
-    await stop(game, "a");
-    assert.deepEqual(game.state.stopVotes, ["a"]);
-    await stop(game, "a", false);
-    assert.deepEqual(game.state.stopVotes, [], "un vote se retire");
-    await stop(game, "a");
-    await stop(game, "c");
-    assert.equal(game.state.phase, "recap", "2 votes sur 3 : plus de la moitié");
-    assert.equal(game.state.recap!.missed, null, "mots manqués inconnus sans liste");
-    assert.ok(game.state.recap!.players.every((p) => !p.eliminated && p.wins === null));
-    assert.equal(game.state.recap!.players[0]!.sid, "b");
-    assert.equal(game.state.winner, "b");
-    assert.equal(game.state.stopVotes, null);
-
-    game.advance(CONFIG.recapMs);
-    await flush();
-    assert.equal(game.state.phase, "over");
-    assert.deepEqual(game.ended[0]!.slice(0, 2), ["b", "a"]);
-    assert.equal(game.ended[0]!.length, 3);
-    assert.equal(game.endScores[0]!["b"], game.state.recap!.players[0]!.score, "scores sur l'écran de résultats");
-});
-
-test("infini : un départ ne fait pas gagner, mais compte pour le vote ; seul, on peut finir", async () => {
-    const game = setup(["a", "b"], { mode: "endless" });
-    await flush();
-    await game.start();
-    game.advance(CONFIG.countdownMs);
-    await stop(game, "a");
-    assert.equal(game.state.phase, "playing", "1 vote sur 2 ne suffit pas");
-    await game.leave("b");
-    await flush();
-    assert.equal(game.state.phase, "recap", "a reste seul et avait déjà voté");
-    game.advance(CONFIG.recapMs);
-    await flush();
-    assert.deepEqual(game.ended, [["a"]]);
-});
-
-test("infini : tout le monde part, partie annulée", async () => {
-    const game = setup(["a"], { mode: "endless" });
-    await flush();
-    await game.start();
-    game.advance(CONFIG.countdownMs);
-    await game.leave("a");
-    await flush();
-    assert.equal(game.state.phase, "over");
-    assert.deepEqual(game.ended, [[]], "abort : personne à classer");
-});
-
-/** Une liste de mots pour la grille : les mots des chemins donnés. */
-function solverFor(paths: number[][]): GridSolver {
-    return { solve: async (grid) => paths.map((cells) => cells.map((cell) => grid.letters[cell]).join("")) };
+/** Un chemin de 3 cases voisines sans case Qu (le mot fait donc 3 lettres). */
+function plainPath(game: FakeGame): number[] {
+    const rows = [[0, 1, 2], [1, 2, 3], [4, 5, 6], [5, 6, 7], [8, 9, 10], [9, 10, 11], [12, 13, 14], [13, 14, 15]];
+    return rows.find((cells) => cells.every((cell) => game.state.grid[cell]!.length === 1))!;
 }
 
-test("infini avec liste : progression, fin quand tout est trouvé", async () => {
-    const game = setup(["a", "b"], { mode: "endless", solver: solverFor([PATHS[0]!, PATHS[2]!]) });
+const wordOf = (game: FakeGame, cells: number[]) => cells.map((cell) => game.state.grid[cell]).join("");
+
+test("mode classique : la base apprend les mots acceptés et oublie les mots refusés", async () => {
+    const store = new MemoryStore({ "fr-FR": [] });
+    const game = setup(["a", "b"], { store });
     await flush();
     await game.start();
-    await flush();
     game.advance(CONFIG.countdownMs);
-    await flush();
-    const total = game.state.progress!.total;
-    assert.ok(total >= 1);
-    assert.deepEqual(game.state.progress, { found: 0, total });
+    const cells = plainPath(game);
+    const word = wordOf(game, cells);
 
-    await game.submit("a", PATHS[0]!);
-    if (total > 1) {
-        assert.deepEqual(game.state.progress, { found: 1, total });
-        assert.equal(game.state.phase, "playing");
-        await game.submit("b", PATHS[2]!);
-    }
-    assert.equal(game.state.phase, "recap", "tous les mots trouvés, à plusieurs");
-    assert.deepEqual(game.state.recap!.missed, []);
+    await game.submit("a", cells, true);
+    assert.deepEqual(store.added, [word], "mot accepté absent : ajouté");
+    await game.submit("b", cells, false);
+    assert.deepEqual(store.removed, [word], "mot refusé présent : retiré");
+    await game.submit("b", cells, false);
+    assert.deepEqual(store.removed, [word], "déjà absent : rien à retirer");
 });
 
-test("infini avec liste : finie au vote avant, le récap montre les mots manqués", async () => {
-    const game = setup(["a"], { mode: "endless", solver: solverFor([PATHS[0]!, PATHS[2]!]) });
+test("mode infini sans base pour la langue : indisponible, partie annulée", async () => {
+    const game = setup(["a"], { mode: "infinite", store: new MemoryStore({ "en-US": ["CAT"] }) });
     await flush();
+    assert.equal(game.state.phase, "unsupported");
+    assert.equal(game.state.unsupported, "dictionary");
     await game.start();
-    game.advance(CONFIG.countdownMs);
     await flush();
-    const words = new Set([PATHS[0]!, PATHS[2]!].map((cells) => cells.map((cell) => game.state.grid[cell]).join("")));
-    await stop(game, "a");
-    assert.equal(game.state.phase, "recap");
-    assert.deepEqual(game.state.recap!.missed, [...words].sort((x, y) => x.localeCompare(y, "fr-FR")));
+    assert.equal(game.state.phase, "unsupported");
+    assert.deepEqual(game.ended, [[]], "abort");
 });
 
-test("classique : le vote est ignoré, pas de liste demandée", async () => {
-    let asked = 0;
-    const game = setup(["a", "b", "c"], { solver: { solve: async () => (asked++, ["X"]) } });
+test("mode infini : un mot accepté hors base devient possible ; tout placer finit la partie", async () => {
+    // Base vide pour la langue : aucun mot possible au départ, le premier mot accepté est le seul.
+    const store = new MemoryStore({ "fr-FR": [] });
+    const game = setup(["a", "b"], { mode: "infinite", store });
     await flush();
+    assert.equal(game.state.phase, "waiting");
+    assert.equal(game.state.mode, "infinite");
+
     await game.start();
+    assert.equal(game.state.phase, "countdown");
     game.advance(CONFIG.countdownMs);
-    await flush();
-    assert.equal(game.state.stopVotes, null);
-    await stop(game, "a");
-    await stop(game, "b");
     assert.equal(game.state.phase, "playing");
-    assert.equal(asked, 0);
-    game.advance(CONFIG.roundMs);
-    assert.equal(game.state.recap!.missed, null);
+    assert.equal(game.state.phaseEndsAt, 0, "pas de limite de temps");
+    game.advance(10 * CONFIG.roundMs);
+    assert.equal(game.state.phase, "playing");
+    assert.equal(game.state.total, 0);
+
+    const cells = plainPath(game);
+    const word = wordOf(game, cells);
+    assert.equal((await game.submit("b", cells, true)).ok, true);
+    await flush();
+    assert.deepEqual(store.added, [word]);
+    assert.equal(game.state.phase, "over", "b a placé le seul mot possible");
+    assert.equal(game.state.total, 1);
+    assert.equal(game.state.winner, "b");
+    const reveal = game.state.reveal!;
+    assert.deepEqual(reveal.words, [{ word, by: ["b"] }]);
+    assert.deepEqual(reveal.players.map((p) => [p.sid, p.count, p.status]), [["b", 1, "complete"], ["a", 0, "playing"]]);
+    assert.deepEqual(game.ended, [["b", "a"]]);
+    assert.deepEqual(game.endScores, [{ b: 1, a: 0 }], "scores = nombre de mots");
+});
+
+test("mode infini : un mot possible refusé sort de la base et des mots possibles ; abandons → révélation", async () => {
+    // Tous les mots de 3 lettres : chaque chemin de 3 cases sans Qu forme un mot possible.
+    const alphabet = Object.keys(frequencies.languages["fr-FR"]!.letters);
+    const all = alphabet.flatMap((x) => alphabet.flatMap((y) => alphabet.map((z) => x + y + z)));
+    const store = new MemoryStore({ "fr-FR": all });
+    const game = setup(["a", "b", "c"], { mode: "infinite", store });
+    await flush();
+    await game.start();
+    game.advance(CONFIG.countdownMs);
+    const total = game.state.total;
+    assert.ok(total > 50, `beaucoup de mots possibles (${total})`);
+
+    const cells = plainPath(game);
+    const word = wordOf(game, cells);
+    const refused = await game.submit("a", cells, false);
+    assert.equal(!refused.ok && refused.reason, "notAWord");
+    assert.deepEqual(store.removed, [word]);
+    assert.equal(game.state.total, total - 1);
+
+    const other = PATHS.find((path) => wordOf(game, path) !== word && path.every((cell) => game.state.grid[cell]!.length === 1))!;
+    assert.equal((await game.submit("b", other, true)).ok, true);
+    assert.deepEqual(game.state.wordCounts, { a: 0, b: 1, c: 0 });
+
+    await game.input("b", GIVE_UP_INPUT);
+    assert.deepEqual(game.state.alive.sort(), ["a", "c"]);
+    assert.equal(game.state.out[0]!.reason, "gaveUp");
+    const gaveUp = await game.submit("b", other, true);
+    assert.equal(!gaveUp.ok && gaveUp.reason, "notPlaying", "un joueur qui a abandonné ne joue plus");
+
+    await game.leave("c");
+    assert.equal(game.state.phase, "playing", "a cherche encore");
+    await game.input("a", GIVE_UP_INPUT);
+    await flush();
+    assert.equal(game.state.phase, "over");
+    assert.equal(game.state.winner, "b", "b a le plus de mots, même après avoir abandonné");
+    const reveal = game.state.reveal!;
+    assert.equal(reveal.words.length, total - 1);
+    assert.ok(reveal.words.every((entry) => entry.word !== word), "le mot refusé n'est plus révélé");
+    assert.deepEqual(reveal.words.filter((entry) => entry.by.length > 0).map((entry) => entry.by), [["b"]]);
+    assert.deepEqual(reveal.players.map((p) => [p.sid, p.status]), [["b", "gaveUp"], ["a", "gaveUp"], ["c", "left"]]);
+    assert.deepEqual(game.ended, [["b", "a"]], "c a quitté la salle");
+    // La révélation correspond au solveur sur la base mise à jour.
+    const solved = GridSolver.solve(new Grid(game.state.grid, game.state.bonusCell), new Dictionaries(store).list("fr-FR")!);
+    assert.deepEqual(reveal.words.map((entry) => entry.word), solved);
 });

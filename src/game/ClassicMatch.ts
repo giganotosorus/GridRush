@@ -1,0 +1,198 @@
+import type { HostedPlayer } from "@wordbombio/sdk";
+import { CONFIG } from "../config.ts";
+import { Grid } from "../grid/Grid.ts";
+import { GridGenerator } from "../grid/GridGenerator.ts";
+import type { RoundRecap, WordResult } from "../shared/protocol.ts";
+import { EliminationPolicy, type EliminationDecision } from "./EliminationPolicy.ts";
+import { Match } from "./Match.ts";
+import { PlayerRound } from "./PlayerRound.ts";
+import { Round, type Standing, type Submission } from "./Round.ts";
+import { Tournament } from "./Tournament.ts";
+
+/**
+ * Le mode classique : countdown → playing → recap → (countdown → playing → recap)… → over.
+ * Le dernier de chaque manche sort ; à deux au départ, duel en manches gagnées ; seul, une manche.
+ */
+export class ClassicMatch extends Match {
+    private readonly elimination = new EliminationPolicy();
+    private tournament: Tournament | null = null;
+    private round: Round | null = null;
+    /** La grille de la prochaine manche, tirée pendant le compte à rebours (gardée secrète jusque-là). */
+    private nextGrid: Grid | null = null;
+
+    public begin(players: readonly string[]): void {
+        this.tournament = new Tournament(players);
+        this.state.duelWins = this.tournament.duelWins;
+        this.startCountdown();
+    }
+
+    public submit(player: HostedPlayer, submission: Submission): WordResult {
+        const sid = player.sid;
+        if (!this.round || this.state.phase !== "playing") return { ok: false, word: submission.typed, reason: "notPlaying", path: [] };
+        const result = this.round.submit(sid, submission);
+        if (result.ok) {
+            this.state.scores[sid] = this.round.scoreOf(sid);
+            this.state.wordCounts[sid] = this.round.wordsOf(sid).length;
+            this.setView(sid, this.round.wordsOf(sid));
+        }
+        return result;
+    }
+
+    public drop(player: HostedPlayer): void {
+        const tournament = this.tournament;
+        if (!tournament?.isAlive(player.sid)) return;
+        tournament.leave(player.sid, player.name);
+        this.round?.remove(player.sid);
+        delete this.state.scores[player.sid];
+        delete this.state.wordCounts[player.sid];
+        this.state.alive = tournament.alive;
+        this.state.out = tournament.out;
+        this.host.log(`${player.name} abandonne (${tournament.alive.length} en lice)`);
+
+        // Plus assez de joueurs pour continuer : la partie s'arrête tout de suite, sauf pendant un récap
+        // (il se termine normalement et la fin de partie est décidée à ce moment-là).
+        if (this.state.phase !== "recap" && this.state.phase !== "over" && tournament.isDecided(false)) this.finishMatch();
+    }
+
+    // ───────────────────────── Phases ─────────────────────────
+
+    private startCountdown(): void {
+        const tournament = this.tournament!;
+        const number = tournament.nextRound();
+        this.nextGrid = new GridGenerator(this.host.stats).generate();
+        this.round = null;
+
+        const state = this.state;
+        state.phase = "countdown";
+        state.round = number;
+        state.grid = [];
+        state.bonusCell = -1;
+        state.alive = tournament.alive;
+        state.out = tournament.out;
+        state.scores = Object.fromEntries(tournament.alive.map((sid) => [sid, 0]));
+        state.wordCounts = Object.fromEntries(tournament.alive.map((sid) => [sid, 0]));
+        state.recap = null;
+        state.winner = null;
+        for (const sid of this.game.players.keys()) this.setView(sid, []);
+
+        this.host.schedule(CONFIG.countdownMs, () => this.startPlaying());
+    }
+
+    private startPlaying(): void {
+        const tournament = this.tournament!;
+        const grid = this.nextGrid ?? new GridGenerator(this.host.stats).generate();
+        this.nextGrid = null;
+        this.round = new Round(tournament.round, grid, this.game.language, tournament.alive);
+
+        this.state.phase = "playing";
+        this.state.grid = [...grid.letters];
+        this.state.bonusCell = grid.bonusCell;
+        this.host.log(`manche ${tournament.round} : ${grid.letters.join("")} (bonus ${grid.letterAt(grid.bonusCell)})`);
+
+        this.host.schedule(CONFIG.roundMs, () => this.finishRound());
+    }
+
+    private finishRound(): void {
+        const tournament = this.tournament!;
+        const round = this.round!;
+        const standings = round.standings();
+        const decision = this.decideElimination(tournament, standings);
+        for (const sid of decision.eliminated) tournament.eliminate(sid, this.host.nameOf(sid));
+
+        const recap: RoundRecap = {
+            round: round.number,
+            tie: decision.tie,
+            noElimination: tournament.duel && decision.eliminated.length === 0 && !decision.tie,
+            players: standings.map((standing) => ({
+                sid: standing.sid,
+                name: this.host.nameOf(standing.sid),
+                score: standing.score,
+                words: standing.words,
+                wins: tournament.duel ? tournament.winsOf(standing.sid) : null,
+                eliminated: decision.eliminated.includes(standing.sid),
+            })),
+        };
+
+        const state = this.state;
+        state.phase = "recap";
+        state.recap = recap;
+        if (tournament.duel) state.wins = tournament.wins;
+        state.alive = tournament.alive;
+        state.out = tournament.out;
+        state.winner = tournament.isDecided(true) ? tournament.winner : null;
+        this.host.log(
+            `fin de manche ${round.number} : ` +
+                (decision.tie ? "égalité, personne n'est éliminé" : `${decision.eliminated.map((sid) => this.host.nameOf(sid)).join(", ") || "personne"} éliminé`),
+        );
+
+        this.host.schedule(CONFIG.recapMs, () => this.afterRecap());
+    }
+
+    private afterRecap(): void {
+        if (this.tournament!.isDecided(true)) this.finishMatch();
+        else this.startCountdown();
+    }
+
+    /**
+     * Hors duel : le dernier de la manche sort.
+     * En duel : le meilleur score gagne la manche (égalité : elle ne compte pour personne),
+     * et l'autre sort quand le gagnant atteint le nombre de manches à gagner.
+     */
+    private decideElimination(tournament: Tournament, standings: readonly Standing[]): EliminationDecision {
+        if (!tournament.duel) return this.elimination.decide(standings);
+        const roundWinner = tournament.addRound(standings);
+        if (roundWinner === null) return { eliminated: [], tie: standings.length > 1 };
+        const champion = tournament.duelChampion;
+        if (champion === null) return { eliminated: [], tie: false };
+        return { eliminated: standings.map((standing) => standing.sid).filter((sid) => sid !== champion), tie: false };
+    }
+
+    private finishMatch(): void {
+        const tournament = this.tournament;
+        if (!tournament) return;
+        this.host.cancelSchedule();
+
+        // Une partie arrêtée en pleine manche (abandons) n'a pas de récap de cette manche :
+        // on garde la grille visible et le dernier récap éventuel.
+        this.state.phase = "over";
+        this.state.phaseEndsAt = 0;
+        this.state.alive = tournament.alive;
+        this.state.out = tournament.out;
+        this.state.winner = tournament.winner;
+        this.host.log(`partie finie, gagnant : ${tournament.winner ? this.host.nameOf(tournament.winner) : "personne"}`);
+        this.host.end(tournament.ranking());
+    }
+
+    public resume(): void {
+        const state = this.state;
+        const present = (sid: string) => this.game.players.has(sid);
+        this.tournament = new Tournament(state.alive, state.out, state.round, state.wins ?? {});
+        state.duelWins = this.tournament.duelWins;
+        // Les joueurs partis pendant l'absence du process abandonnent.
+        for (const sid of state.alive) if (!present(sid)) this.tournament.leave(sid, this.host.nameOf(sid));
+        state.alive = this.tournament.alive;
+        state.out = this.tournament.out;
+
+        if (state.grid.length === Grid.CELLS && state.bonusCell >= 0) {
+            const players = this.tournament.alive.map((sid) => PlayerRound.fromWords(sid, this.game.view(sid).words ?? []));
+            this.round = new Round(state.round, new Grid(state.grid, state.bonusCell), this.game.language, players);
+        }
+        this.host.log(`reprise en phase ${state.phase}, manche ${state.round}`);
+
+        const left = Math.max(0, state.phaseEndsAt - this.game.now());
+        switch (state.phase) {
+            case "countdown":
+                this.host.schedule(left, () => this.startPlaying());
+                return;
+            case "playing":
+                if (this.round) this.host.schedule(left, () => this.finishRound());
+                else this.startCountdown();
+                return;
+            case "recap":
+                this.host.schedule(left, () => this.afterRecap());
+                return;
+            default:
+                this.finishMatch();
+        }
+    }
+}

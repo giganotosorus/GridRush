@@ -15,9 +15,11 @@
     "test": "node --test \"test/**/*.test.ts\""
   },
   "dependencies": {
-    "@wordbombio/sdk": "^5.0.0"
+    "@wordbombio/sdk": "^5.0.1",
+    "better-sqlite3": "^13.2.0"
   },
   "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^24.0.0",
     "esbuild": "^0.25.0",
     "typescript": "^5.9.0"

@@ -1,106 +1,71 @@
-import { WordBombError, type HostedGame, type HostedInput, type HostedPlayer, type HostedSubmit } from "@wordbombio/sdk";
-import { CONFIG } from "../config.ts";
-import { Grid } from "../grid/Grid.ts";
-import { GridGenerator } from "../grid/GridGenerator.ts";
+import { WordBombError, type HostedPlayer, type HostedSubmit } from "@wordbombio/sdk";
+import type { Dictionaries } from "../dict/Dictionaries.ts";
 import type { LetterStats } from "../lang/LetterStats.ts";
 import type { LetterStatsProvider } from "../lang/LetterStatsProvider.ts";
-import { modeById, type GameMode, type GameOptions, type MatchOutcome } from "../modes/index.ts";
-import {
-    STOP_VOTE_INPUT,
-    WORD_EVENT,
-    type GridRushState,
-    type GridRushView,
-    type Phase,
-    type RoundRecap,
-    type StopVoteData,
-    type SubmitData,
-    type WordResult,
-} from "../shared/protocol.ts";
-import type { GridSolver } from "../words/GridSolver.ts";
-import { PlayerRound } from "./PlayerRound.ts";
-import { Round } from "./Round.ts";
-import { Tournament } from "./Tournament.ts";
+import { modeOf, type GameMode } from "../shared/options.ts";
+import { WORD_EVENT, type GridRushState, type GridRushView, type Phase, type SubmitData, type UnsupportedReason, type WordResult } from "../shared/protocol.ts";
+import { ClassicMatch } from "./ClassicMatch.ts";
+import { InfiniteMatch } from "./InfiniteMatch.ts";
+import { emptyState, type Game, type Match, type MatchHost } from "./Match.ts";
 
-export type Game = HostedGame<GridRushState, GridRushView, GameOptions>;
+export type { Game } from "./Match.ts";
 
 const ACTIVE_PHASES: ReadonlySet<Phase> = new Set(["countdown", "playing", "recap", "over"]);
 const END_RETRY_MS = 3_000;
+/** Erreurs passagères de game.end : on réessaie (les autres reviendraient à chaque fois). */
+const END_RETRY_CODES: ReadonlySet<string> = new Set(["GAME_SERVER_DOWN", "RATE_LIMITED", "TIMEOUT"]);
 
 /**
- * Une salle qui joue à GridRush. Enchaîne les phases d'une partie :
- * countdown → playing → recap → (countdown → playing → recap)… → over → game.end.
+ * Une salle qui joue à GridRush : écoute la salle, choisit le mode (option « Mode » de l'hôte),
+ * et confie chaque partie à un Match (ClassicMatch ou InfiniteMatch).
+ * Corrige aussi la base de mots d'après chaque verdict du serveur, dans les deux modes.
  *
- * Le jeu vit dans Tournament et Round ; game.state n'en est que le reflet public,
- * et game.view(sid) le reflet privé de chaque joueur. Ce qui change d'un mode de jeu à l'autre
- * (durée, fin de manche, élimination, classement) est demandé au GameMode de la partie (src/modes/).
+ * Le jeu vit dans le Match ; game.state n'en est que le reflet public, et game.view(sid) le reflet privé de chaque joueur.
  */
-export class GridRushGame {
-    private readonly game: Game;
+export class GridRushGame implements MatchHost {
+    public readonly game: Game;
+    public readonly dictionaries: Dictionaries;
     private readonly letters: LetterStatsProvider;
-    private readonly solver: GridSolver;
-    /** Le mode de la partie en cours (fixé au lancement : l'hôte ne change les options qu'entre deux parties). */
-    private mode: GameMode;
-    private stats: LetterStats | null = null;
-    private tournament: Tournament | null = null;
-    private round: Round | null = null;
-    /** La grille de la prochaine manche, tirée pendant le compte à rebours (gardée secrète jusque-là). */
-    private nextGrid: Grid | null = null;
-    /** Les mots de cette grille, demandés au GridSolver pendant le compte à rebours. */
-    private nextSolutions: Promise<Iterable<string> | null> | null = null;
+    private letterStats: LetterStats | null = null;
+    private match: Match | null = null;
     private cancelPhaseTimer: (() => void) | null = null;
 
-    constructor(game: Game, letters: LetterStatsProvider, solver: GridSolver) {
+    constructor(game: Game, letters: LetterStatsProvider, dictionaries: Dictionaries) {
         this.game = game;
         this.letters = letters;
-        this.solver = solver;
+        this.dictionaries = dictionaries;
 
         // Un état repris en cours de partie est gardé : onStart le reprendra. Sinon, état neuf.
         const kept = game.resumed && game.started && game.state.match === game.match && ACTIVE_PHASES.has(game.state.phase);
-        this.mode = kept ? modeById(game.state.mode) : modeById(game.options.mode);
-        if (!kept) game.state = this.emptyState(game.state.phase === "unsupported" ? "unsupported" : "waiting");
+        if (!kept) game.state = emptyState(game, "waiting", this.mode);
 
         // Les écouteurs sont posés avant tout await : join et start partent juste après le retour du handler.
         game.on("join", ({ player }) => this.onJoin(player));
-        game.on("leave", ({ player }) => this.onLeave(player));
+        game.on("leave", ({ player }) => this.match?.drop(player));
         game.on("change", ({ player, previous }) => this.onChange(player, previous));
         game.on("start", () => this.onStart());
         game.on("stop", () => this.onStop());
         game.on("submit", (submit) => this.onSubmit(submit));
-        game.on("input", (input) => this.onInput(input));
-        game.on("options", ({ options }) => this.onOptions(options.mode));
+        game.on("input", ({ player, name, data }) => this.match?.input(player, name, data));
+        game.on("options", () => void this.checkPlayable());
         game.on("close", ({ reason }) => this.log(`fermée (${reason})`));
 
-        this.log(`ouverte en ${game.language}, mode ${this.mode.id}${game.resumed ? " (reprise)" : ""}`);
-        void this.checkLanguage();
+        this.log(`ouverte en ${game.language}, mode ${this.mode}${game.resumed ? " (reprise)" : ""}`);
+        void this.checkPlayable();
     }
 
     private get state(): GridRushState {
         return this.game.state;
     }
 
-    private emptyState(phase: Phase): GridRushState {
-        const game = this.game;
-        return {
-            match: game.match,
-            phase,
-            mode: this.mode.id,
-            language: game.language,
-            round: 0,
-            phaseEndsAt: 0,
-            grid: [],
-            bonusCell: -1,
-            alive: [],
-            duelWins: 0,
-            wins: {},
-            out: [],
-            names: {},
-            scores: {},
-            wordCounts: {},
-            stopVotes: null,
-            progress: null,
-            recap: null,
-            winner: null,
-        };
+    /** Le mode choisi par l'hôte. */
+    private get mode(): GameMode {
+        return modeOf(this.game.options);
+    }
+
+    public get stats(): LetterStats {
+        if (!this.letterStats) throw new Error("statistiques de lettres pas encore chargées");
+        return this.letterStats;
     }
 
     // ───────────────────────── Évènements de la salle ─────────────────────────
@@ -111,69 +76,52 @@ export class GridRushGame {
         view.words ??= [];
     }
 
-    private onLeave(player: HostedPlayer): void {
-        this.dropPlayer(player);
-    }
-
     /** Un joueur en lice qui passe spectateur abandonne, comme s'il était parti. */
     private onChange(player: HostedPlayer, previous: HostedPlayer): void {
         this.state.names[player.sid] = player.name;
-        if (player.spectating && !previous.spectating) this.dropPlayer(player);
-    }
-
-    private dropPlayer(player: HostedPlayer): void {
-        const tournament = this.tournament;
-        if (!tournament?.isAlive(player.sid)) return;
-        tournament.leave(player.sid, player.name);
-        this.round?.remove(player.sid);
-        delete this.state.scores[player.sid];
-        delete this.state.wordCounts[player.sid];
-        this.state.alive = tournament.alive;
-        this.state.out = tournament.out;
-        this.publishVotes();
-        this.log(`${player.name} abandonne (${tournament.alive.length} en lice)`);
-
-        // Plus assez de joueurs pour continuer : la partie s'arrête tout de suite, sauf pendant un récap
-        // (il se termine normalement et la fin de partie est décidée à ce moment-là).
-        if (this.state.phase !== "recap" && this.state.phase !== "over" && this.mode.isDecided(tournament, false)) this.finishMatch();
-        // Sinon, le départ peut suffire à finir la manche (votes des joueurs restants).
-        else this.checkRoundOver();
-    }
-
-    /** L'hôte a changé les options (toujours entre deux parties) : le lobby montre les règles du mode choisi. */
-    private onOptions(mode: unknown): void {
-        if (this.state.phase !== "waiting" && this.state.phase !== "unsupported") return;
-        this.mode = modeById(mode);
-        this.state.mode = this.mode.id;
+        if (player.spectating && !previous.spectating) this.match?.drop(player);
     }
 
     private async onStart(): Promise<void> {
         const signal = this.game.signal;
+        const resuming = this.state.match === this.game.match && ACTIVE_PHASES.has(this.state.phase) && this.state.round > 0;
+        // Une partie reprise garde son mode ; une nouvelle prend celui de l'hôte.
+        const mode = resuming ? this.state.mode : this.mode;
         const stats = await this.loadStats();
         if (signal.aborted) return;
-        if (!stats) {
-            this.game.state = this.emptyState("unsupported");
-            this.log(`langue ${this.game.language} non jouable, partie annulée`);
-            this.endWith(null);
+        // Mode infini : les mots de la langue, lus dans la base au premier besoin.
+        const dictionary = mode === "infinite" ? this.dictionaries.list(this.game.language) : null;
+        const unsupported = this.unsupportedReason(stats, mode) ?? (mode === "infinite" && !dictionary ? "dictionary" : null);
+        if (unsupported || !stats) {
+            this.game.state = { ...emptyState(this.game, "unsupported", mode), unsupported: unsupported ?? "alphabet" };
+            this.log(`partie annulée : ${unsupported === "dictionary" ? `pas de dictionnaire ${this.game.language} pour le mode infini` : `langue ${this.game.language} non jouable`}`);
+            this.end([]);
             return;
         }
-        this.stats = stats;
+        this.letterStats = stats;
+        this.match = dictionary ? new InfiniteMatch(this, dictionary) : new ClassicMatch(this);
 
-        // Même partie que celle de l'état gardé (process redémarré) : on la reprend là où elle en était.
-        if (this.state.match === this.game.match && ACTIVE_PHASES.has(this.state.phase) && this.state.round > 0) {
-            this.resume();
-        } else {
-            this.beginMatch();
+        if (resuming) {
+            this.match.resume();
+            return;
         }
+        const players = [...this.game.players.values()].filter((player) => !player.spectating);
+        this.game.state = emptyState(this.game, "countdown", mode);
+        for (const player of this.game.players.values()) {
+            this.state.names[player.sid] = player.name;
+            this.game.view(player.sid, { words: [] });
+        }
+        if (players.length === 0) {
+            this.end([]);
+            return;
+        }
+        this.log(`partie ${mode === "infinite" ? "infinie" : "classique"} lancée avec ${players.length} joueur(s)`);
+        this.match.begin(players.map((player) => player.sid));
     }
 
     private onStop(): void {
         this.cancelPhaseTimer = null;
-        this.tournament = null;
-        this.round = null;
-        this.nextGrid = null;
-        this.nextSolutions = null;
-        this.state.stopVotes = null;
+        this.match = null;
         // Une partie finie garde son résultat affiché ; une partie coupée par la salle revient à l'attente.
         if (this.state.phase !== "over" && this.state.phase !== "unsupported") {
             this.state.phase = "waiting";
@@ -184,284 +132,64 @@ export class GridRushGame {
         this.log("partie arrêtée");
     }
 
-    private onSubmit(submit: HostedSubmit<GridRushState, GridRushView, GameOptions>): void {
-        const sid = submit.player.sid;
+    private onSubmit(submit: HostedSubmit<GridRushState, GridRushView>): void {
+        const player = submit.player;
         const data = submit.data as Partial<SubmitData> | undefined;
         const result: WordResult =
-            this.round && this.state.phase === "playing"
-                ? this.round.submit(sid, {
+            this.match && this.state.phase === "playing"
+                ? this.match.submit(player, {
                       typed: submit.typed,
                       path: data?.path,
                       inDictionary: submit.valid || submit.folded,
                       at: this.game.now(),
                   })
                 : { ok: false, word: submit.typed, reason: "notPlaying", path: [] };
+        this.game.emit(WORD_EVENT, result, { to: player.sid });
 
-        if (result.ok && this.round) {
-            this.state.scores[sid] = this.round.scoreOf(sid);
-            this.state.wordCounts[sid] = this.round.wordsOf(sid).length;
-            this.state.progress = this.round.progress();
-            this.game.view(sid).words = this.round.wordsOf(sid);
-        }
-        this.game.emit(WORD_EVENT, result, { to: sid });
-        if (result.ok) this.checkRoundOver();
+        // Le verdict du serveur corrige la base de mots, quel que soit le sort du mot dans la partie.
+        this.dictionaries.learn(player.language ?? this.game.language, submit.typed, { valid: submit.valid, folded: submit.folded });
     }
 
-    /** Vote pour finir la manche, dans les modes qui l'ont. */
-    private onInput(input: HostedInput<GridRushState, GridRushView, GameOptions>): void {
-        if (input.name !== STOP_VOTE_INPUT) return;
-        const round = this.round;
-        if (!round || !this.mode.stopVote || this.state.phase !== "playing") return;
-        const stop = (input.data as Partial<StopVoteData> | null)?.stop;
-        if (typeof stop !== "boolean" || !round.voteStop(input.player.sid, stop)) return;
-        this.publishVotes();
-        this.checkRoundOver();
-    }
+    // ───────────────────────── MatchHost ─────────────────────────
 
-    // ───────────────────────── Phases ─────────────────────────
-
-    private beginMatch(): void {
-        const players = [...this.game.players.values()].filter((player) => !player.spectating);
-        this.mode = modeById(this.game.options.mode);
-        this.game.state = this.emptyState("countdown");
-        for (const player of this.game.players.values()) {
-            this.state.names[player.sid] = player.name;
-            this.game.view(player.sid, { words: [] });
-        }
-        if (players.length === 0) {
-            this.endWith(null);
-            return;
-        }
-        this.tournament = new Tournament(players.map((player) => player.sid));
-        this.state.duelWins = this.mode.duelWins(this.tournament);
-        this.log(`partie lancée en mode ${this.mode.id} avec ${players.length} joueur(s)`);
-        this.startCountdown();
-    }
-
-    private startCountdown(): void {
-        const tournament = this.tournament!;
-        const number = tournament.nextRound();
-        const grid = new GridGenerator(this.stats!).generate();
-        this.nextGrid = grid;
-        this.nextSolutions = this.mode.needsSolutions ? this.solve(grid) : null;
-        this.round = null;
-
-        const state = this.state;
-        state.phase = "countdown";
-        state.round = number;
-        state.grid = [];
-        state.bonusCell = -1;
-        state.alive = tournament.alive;
-        state.out = tournament.out;
-        state.scores = Object.fromEntries(tournament.alive.map((sid) => [sid, 0]));
-        state.wordCounts = Object.fromEntries(tournament.alive.map((sid) => [sid, 0]));
-        state.stopVotes = null;
-        state.progress = null;
-        state.recap = null;
-        state.winner = null;
-        for (const sid of this.game.players.keys()) this.game.view(sid, { words: [] });
-
-        this.endPhaseAfter(CONFIG.countdownMs, () => this.startPlaying());
-    }
-
-    private startPlaying(): void {
-        const tournament = this.tournament!;
-        const grid = this.nextGrid ?? new GridGenerator(this.stats!).generate();
-        const solutions = this.nextSolutions ?? (this.mode.needsSolutions ? this.solve(grid) : null);
-        this.nextGrid = null;
-        this.nextSolutions = null;
-        this.round = new Round(tournament.round, grid, this.game.language, tournament.alive);
-
-        this.state.phase = "playing";
-        this.state.grid = [...grid.letters];
-        this.state.bonusCell = grid.bonusCell;
-        this.state.stopVotes = this.mode.stopVote ? [] : null;
-        this.log(`manche ${tournament.round} : ${grid.letters.join("")} (bonus ${grid.letterAt(grid.bonusCell)})`);
-
-        this.endPhaseAfter(this.mode.roundMs(tournament), () => this.finishRound());
-        if (solutions) this.attachSolutions(this.round, solutions);
-    }
-
-    /** Termine la manche en cours si le mode le décide (tout trouvé, votes…). */
-    private checkRoundOver(): void {
-        const round = this.round;
-        const tournament = this.tournament;
-        if (this.state.phase !== "playing" || !round || !tournament) return;
-        if (this.mode.isRoundOver(round, tournament)) this.finishRound();
-    }
-
-    private finishRound(): void {
-        const tournament = this.tournament!;
-        const round = this.round!;
-        const mode = this.mode;
-        const standings = round.standings();
-        const end = mode.closeRound(tournament, standings);
-        for (const sid of end.eliminated) tournament.eliminate(sid, this.nameOf(sid));
-        const duel = mode.duelWins(tournament) > 0;
-
-        const recap: RoundRecap = {
-            round: round.number,
-            tie: end.tie,
-            noElimination: end.noElimination,
-            players: standings.map((standing) => ({
-                sid: standing.sid,
-                name: this.nameOf(standing.sid),
-                score: standing.score,
-                words: standing.words,
-                wins: duel ? tournament.winsOf(standing.sid) : null,
-                eliminated: end.eliminated.includes(standing.sid),
-            })),
-            missed: round.missing(),
-        };
-
-        const state = this.state;
-        state.phase = "recap";
-        state.recap = recap;
-        state.stopVotes = null;
-        if (duel) state.wins = tournament.wins;
-        state.alive = tournament.alive;
-        state.out = tournament.out;
-        const decided = mode.isDecided(tournament, true);
-        state.winner = decided ? mode.result(tournament, recap).winner : null;
-        this.log(
-            `fin de manche ${round.number} : ` +
-                (end.tie ? "égalité, personne n'est éliminé" : `${end.eliminated.map((sid) => this.nameOf(sid)).join(", ") || "personne"} éliminé`) +
-                (recap.missed ? `, ${recap.missed.length} mot(s) de la grille non trouvé(s)` : ""),
-        );
-
-        this.endPhaseAfter(CONFIG.recapMs, () => this.afterRecap());
-    }
-
-    private afterRecap(): void {
-        if (this.mode.isDecided(this.tournament!, true)) this.finishMatch();
-        else this.startCountdown();
-    }
-
-    private finishMatch(): void {
-        const tournament = this.tournament;
-        if (!tournament) return;
+    public schedule(ms: number, next: () => void): void {
         this.cancelPhaseTimer?.();
-        this.cancelPhaseTimer = null;
-
-        // Une partie arrêtée en pleine manche (abandons) n'a pas de récap de cette manche :
-        // on garde la grille visible et le dernier récap éventuel.
-        const outcome = this.mode.result(tournament, this.state.recap);
-        this.state.phase = "over";
-        this.state.phaseEndsAt = 0;
-        this.state.stopVotes = null;
-        this.state.alive = tournament.alive;
-        this.state.out = tournament.out;
-        this.state.winner = outcome.winner;
-        this.log(`partie finie, gagnant : ${outcome.winner ? this.nameOf(outcome.winner) : "personne"}`);
-        this.endWith(outcome);
-    }
-
-    /** Reprend la phase en cours après un redémarrage du process (état et vues gardés par le serveur). */
-    private resume(): void {
-        const state = this.state;
-        const present = (sid: string) => this.game.players.has(sid);
-        this.tournament = new Tournament(state.alive, state.out, state.round, state.wins ?? {});
-        state.duelWins = this.mode.duelWins(this.tournament);
-        // Les joueurs partis pendant l'absence du process abandonnent.
-        for (const sid of state.alive) if (!present(sid)) this.tournament.leave(sid, this.nameOf(sid));
-        state.alive = this.tournament.alive;
-        state.out = this.tournament.out;
-
-        if (state.grid.length === Grid.CELLS && state.bonusCell >= 0) {
-            const players = this.tournament.alive.map((sid) => PlayerRound.fromWords(sid, this.game.view(sid).words ?? []));
-            const round = new Round(state.round, new Grid(state.grid, state.bonusCell), this.game.language, players);
-            for (const sid of state.stopVotes ?? []) round.voteStop(sid, true);
-            this.round = round;
-        }
-        this.log(`reprise en mode ${this.mode.id}, phase ${state.phase}, manche ${state.round}`);
-
-        const left = Math.max(0, state.phaseEndsAt - this.game.now());
-        switch (state.phase) {
-            case "countdown":
-                this.endPhaseAfter(left, () => this.startPlaying());
-                return;
-            case "playing": {
-                const round = this.round;
-                if (!round) return this.startCountdown();
-                this.publishVotes();
-                // Manche sans limite : pas de minuteur (phaseEndsAt vaut 0).
-                if (this.mode.roundMs(this.tournament) === null) this.endPhaseAfter(null, () => {});
-                else this.endPhaseAfter(left, () => this.finishRound());
-                if (this.mode.needsSolutions) this.attachSolutions(round, this.solve(round.grid));
-                this.checkRoundOver();
-                return;
-            }
-            case "recap":
-                this.endPhaseAfter(left, () => this.afterRecap());
-                return;
-            default:
-                this.finishMatch();
-        }
-    }
-
-    // ───────────────────────── Outils ─────────────────────────
-
-    /**
-     * Programme la fin de la phase en cours et la publie (state.phaseEndsAt) pour les comptes à rebours.
-     * `ms` null : phase sans limite (phaseEndsAt à 0), elle finira autrement.
-     */
-    private endPhaseAfter(ms: number | null, next: () => void): void {
-        this.cancelPhaseTimer?.();
-        this.cancelPhaseTimer = null;
-        if (ms === null) {
-            this.state.phaseEndsAt = 0;
-            return;
-        }
         this.state.phaseEndsAt = this.game.now() + ms;
         this.cancelPhaseTimer = this.game.after(ms, next);
     }
 
-    /** Publie les votes pour finir la manche, dans les modes qui en ont. */
-    private publishVotes(): void {
-        if (this.state.phase === "playing" && this.round && this.mode.stopVote) this.state.stopVotes = this.round.stopVoters;
+    public cancelSchedule(): void {
+        this.cancelPhaseTimer?.();
+        this.cancelPhaseTimer = null;
     }
 
-    /** Demande les mots d'une grille au GridSolver ; une erreur vaut « pas de liste ». */
-    private solve(grid: Grid): Promise<Iterable<string> | null> {
-        return this.solver.solve(grid, this.game.language).catch((error: unknown) => {
-            this.log(`liste des mots de la grille indisponible : ${String(error)}`);
-            return null;
-        });
-    }
-
-    /** Donne à la manche les mots de sa grille dès qu'ils sont connus (si elle est toujours en cours). */
-    private attachSolutions(round: Round, solutions: Promise<Iterable<string> | null>): void {
+    /** Termine la partie côté Word Bomb, en réessayant tant que le serveur est indisponible. */
+    public end(ranking: readonly string[], scores?: Record<string, number>): void {
         const signal = this.game.signal;
-        void solutions.then((words) => {
-            if (!words || signal.aborted || this.round !== round || this.state.phase !== "playing") return;
-            round.setSolutions(words);
-            this.state.progress = round.progress();
-            this.log(`grille : ${this.state.progress?.total ?? 0} mot(s) connus`);
-            this.checkRoundOver();
-        });
-    }
-
-    /**
-     * Termine la partie côté Word Bomb, en réessayant tant que le serveur est indisponible.
-     * `outcome` null, ou personne d'encore assis dans son classement : partie annulée, sans résultat.
-     */
-    private endWith(outcome: MatchOutcome | null): void {
-        const signal = this.game.signal;
-        const seated = (outcome?.ranking ?? []).filter((sid) => {
+        const seated = ranking.filter((sid) => {
             const player = this.game.players.get(sid);
             return player !== undefined && !player.spectating;
         });
-        const scores = outcome?.scores ? Object.fromEntries(seated.filter((sid) => sid in outcome.scores!).map((sid) => [sid, outcome.scores![sid]!])) : undefined;
         const attempt = (): void => {
-            const ending = seated.length > 0 ? this.game.end({ ranking: seated, ...(scores ? { scores } : {}) }) : this.game.abort();
+            const ending = seated.length > 0 ? this.game.end(scores ? { ranking: seated, scores } : { ranking: seated }) : this.game.abort();
             ending.catch((error: unknown) => {
-                const retry = error instanceof WordBombError && (error.code === "GAME_SERVER_DOWN" || error.code === "RATE_LIMITED");
+                const retry = error instanceof WordBombError && END_RETRY_CODES.has(error.code);
                 if (retry && !signal.aborted) this.game.after(END_RETRY_MS, attempt);
                 else if (!signal.aborted) this.log(`fin de partie refusée : ${String(error)}`);
             });
         };
         attempt();
     }
+
+    public nameOf(sid: string): string {
+        return this.game.players.get(sid)?.name ?? this.state.names[sid] ?? "?";
+    }
+
+    public log(message: string): void {
+        console.log(`[${this.game.key.slice(0, 8)}] ${message}`);
+    }
+
+    // ───────────────────────── Langue ─────────────────────────
 
     private async loadStats(): Promise<LetterStats | null> {
         try {
@@ -472,21 +200,25 @@ export class GridRushGame {
         }
     }
 
-    /** Affiche dès le lobby qu'une langue n'est pas jouable. */
-    private async checkLanguage(): Promise<void> {
+    /** Pourquoi la salle ne peut pas jouer dans ce mode, ou null si elle peut. */
+    private unsupportedReason(stats: LetterStats | null, mode: GameMode): UnsupportedReason | null {
+        if (!stats) return "alphabet";
+        if (mode === "infinite" && !this.dictionaries.has(this.game.language)) return "dictionary";
+        return null;
+    }
+
+    /** Affiche dès le lobby le mode choisi et si la salle peut y jouer (langue, dictionnaire du mode infini). */
+    private async checkPlayable(): Promise<void> {
         const stats = await this.loadStats();
         const phase = this.state.phase;
-        if (phase === "waiting" || phase === "unsupported") {
-            this.state.phase = stats ? "waiting" : "unsupported";
-            this.state.language = this.game.language;
-        }
-    }
-
-    private nameOf(sid: string): string {
-        return this.game.players.get(sid)?.name ?? this.state.names[sid] ?? "?";
-    }
-
-    private log(message: string): void {
-        console.log(`[${this.game.key.slice(0, 8)}] ${message}`);
+        if (phase !== "waiting" && phase !== "unsupported" && phase !== "over") return;
+        const mode = this.mode;
+        const unsupported = this.unsupportedReason(stats, mode);
+        this.state.language = this.game.language;
+        // Le résultat d'une partie finie reste affiché tant que la salle peut rejouer dans le mode choisi.
+        if (phase === "over" && !unsupported) return;
+        this.state.mode = mode;
+        this.state.phase = unsupported ? "unsupported" : "waiting";
+        this.state.unsupported = unsupported;
     }
 }

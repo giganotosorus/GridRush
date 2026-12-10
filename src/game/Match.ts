@@ -1,0 +1,90 @@
+import type { HostedGame, HostedPlayer } from "@wordbombio/sdk";
+import type { Dictionaries } from "../dict/Dictionaries.ts";
+import type { LetterStats } from "../lang/LetterStats.ts";
+import type { MODE_OPTIONS, GameMode } from "../shared/options.ts";
+import type { GridRushState, GridRushView, Phase, WordResult } from "../shared/protocol.ts";
+import type { Submission } from "./Round.ts";
+
+export type Game = HostedGame<GridRushState, GridRushView, typeof MODE_OPTIONS>;
+
+/** Ce que la salle (GridRushGame) fournit à une partie. */
+export interface MatchHost {
+    readonly game: Game;
+    readonly stats: LetterStats;
+    readonly dictionaries: Dictionaries;
+    /** Programme la fin de la phase en cours et la publie (state.phaseEndsAt) pour les comptes à rebours. */
+    schedule(ms: number, next: () => void): void;
+    /** Annule la fin de phase programmée. */
+    cancelSchedule(): void;
+    /** Termine la partie côté Word Bomb (classement du meilleur au moins bon ; vide : sans résultat). */
+    end(ranking: readonly string[], scores?: Record<string, number>): void;
+    nameOf(sid: string): string;
+    log(message: string): void;
+}
+
+/** État public neuf, pour une phase et un mode donnés. */
+export function emptyState(game: Game, phase: Phase, mode: GameMode): GridRushState {
+    return {
+        match: game.match,
+        mode,
+        phase,
+        unsupported: null,
+        language: game.language,
+        round: 0,
+        phaseEndsAt: 0,
+        grid: [],
+        bonusCell: -1,
+        alive: [],
+        duelWins: 0,
+        wins: {},
+        out: [],
+        names: {},
+        scores: {},
+        wordCounts: {},
+        total: 0,
+        startedAt: 0,
+        recap: null,
+        reveal: null,
+        winner: null,
+    };
+}
+
+/**
+ * Une partie, du lancement par la salle jusqu'à game.end. Une sous-classe par mode :
+ * ClassicMatch (manches chronométrées et éliminations) et InfiniteMatch (une grille, tous les mots).
+ */
+export abstract class Match {
+    protected readonly host: MatchHost;
+
+    constructor(host: MatchHost) {
+        this.host = host;
+    }
+
+    protected get game(): Game {
+        return this.host.game;
+    }
+
+    protected get state(): GridRushState {
+        return this.host.game.state;
+    }
+
+    /** Lance une partie neuve avec ces joueurs (assis, non spectateurs). */
+    public abstract begin(players: readonly string[]): void;
+
+    /** Reprend la partie de l'état gardé par le serveur, après un redémarrage du process. */
+    public abstract resume(): void;
+
+    /** Juge un mot soumis pendant la phase playing. */
+    public abstract submit(player: HostedPlayer, submission: Submission): WordResult;
+
+    /** Un joueur quitte la salle ou passe spectateur. */
+    public abstract drop(player: HostedPlayer): void;
+
+    /** Un input envoyé par un client avec wb.send. Ignoré par défaut. */
+    public input(_player: HostedPlayer, _name: string, _data: unknown): void {}
+
+    /** Les mots placés par un joueur, dans sa vue privée. */
+    protected setView(sid: string, words: GridRushView["words"]): void {
+        if (this.game.players.has(sid)) this.game.view(sid, { words });
+    }
+}

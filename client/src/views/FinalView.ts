@@ -1,13 +1,9 @@
 import type { GridRushState } from "../../../src/shared/protocol.ts";
 import type { I18n } from "../I18n.ts";
-import { modeUi } from "../modes.ts";
 import { h } from "../util/dom.ts";
 import { Component } from "./Component.ts";
 
-/**
- * Fin de partie : le gagnant puis les autres, du dernier sorti au premier.
- * Dans les modes classés au score : les joueurs restés jusqu'au bout avec leurs points, puis ceux partis avant.
- */
+/** Fin de partie : le gagnant puis les autres, du dernier sorti au premier. */
 export class FinalView extends Component<HTMLDivElement> {
     private readonly i18n: I18n;
     private readonly title = h("h2", { class: "final-title" });
@@ -22,8 +18,7 @@ export class FinalView extends Component<HTMLDivElement> {
     }
 
     public render(state: GridRushState, me: string | null): void {
-        const byScore = modeUi(state.mode).finalByScore;
-        const key = JSON.stringify([state.winner, state.out, me, byScore && state.recap]);
+        const key = JSON.stringify([state.winner, state.out, me]);
         if (key === this.rendered) return;
         this.rendered = key;
         const t = this.i18n;
@@ -32,15 +27,6 @@ export class FinalView extends Component<HTMLDivElement> {
         this.subtitle.textContent = t.t("finalTitle");
 
         const rows: HTMLLIElement[] = [];
-        if (byScore) {
-            const left = new Set(state.out.map((out) => out.sid));
-            for (const player of state.recap?.players ?? []) {
-                if (!left.has(player.sid)) rows.push(FinalView.row(player.name, t.points(player.score), player.sid === me, player.sid === state.winner ? "first" : ""));
-            }
-            for (const out of [...state.out].reverse()) rows.push(FinalView.row(out.name, t.t("left"), out.sid === me, ""));
-            this.list.replaceChildren(...rows);
-            return;
-        }
         if (state.winner) rows.push(FinalView.row(name(state.winner), t.t("champion"), state.winner === me, "first"));
         for (const out of [...state.out].reverse()) {
             const detail = out.reason === "eliminated" ? t.t("outEliminated", { n: out.round }) : t.t("outLeft", { n: out.round });

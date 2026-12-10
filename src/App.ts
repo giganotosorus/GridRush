@@ -1,11 +1,12 @@
 import path from "node:path";
 import { WordBomb, WordBombError } from "@wordbombio/sdk";
 import { CONFIG } from "./config.ts";
+import { Dictionaries } from "./dict/Dictionaries.ts";
+import { WordDatabase } from "./dict/WordDatabase.ts";
 import { GridRushGame } from "./game/GridRushGame.ts";
 import { LetterStatsProvider } from "./lang/LetterStatsProvider.ts";
-import { GAME_OPTIONS, type GameOptions } from "./modes/index.ts";
+import { MODE_OPTIONS } from "./shared/options.ts";
 import type { GridRushState, GridRushView } from "./shared/protocol.ts";
-import { NoGridSolver, type GridSolver } from "./words/GridSolver.ts";
 
 export interface AppOptions {
     /** Renvoie le client aux joueurs à chaque modification de client/dist (développement). */
@@ -19,16 +20,37 @@ export class GridRushApp {
 
     private readonly bot: WordBomb;
     private readonly letters: LetterStatsProvider;
-    /** Les mots de chaque grille, pour les modes qui en ont besoin. Pas encore de liste : remplacer ici. */
-    private readonly solver: GridSolver = new NoGridSolver();
+    private readonly database: WordDatabase | null;
+    private readonly dictionaries: Dictionaries;
 
     private constructor(bot: WordBomb) {
         this.bot = bot;
+        this.database = GridRushApp.openDatabase();
+        this.dictionaries = new Dictionaries(this.database);
         this.letters = new LetterStatsProvider(
             bot.words,
             path.join(GridRushApp.ROOT, "data", "letter-frequencies.json"),
             path.join(GridRushApp.ROOT, "data", "estimated-frequencies.json"),
         );
+    }
+
+    /**
+     * La base de mots, hors du projet : WORDS_DB_PATH dans .env (chemin absolu, ou relatif à la racine du projet).
+     * Sans elle, le mode classique marche toujours, mais pas le mode infini, et la base n'apprend rien.
+     */
+    private static openDatabase(): WordDatabase | null {
+        const configured = process.env.WORDS_DB_PATH?.trim();
+        if (!configured) {
+            console.warn("[Dico] WORDS_DB_PATH absent de .env : mode infini indisponible.");
+            return null;
+        }
+        const file = path.resolve(GridRushApp.ROOT, configured);
+        try {
+            return new WordDatabase(file);
+        } catch (error) {
+            console.error(`[Dico] impossible d'ouvrir ${file} : mode infini indisponible.`, error);
+            return null;
+        }
     }
 
     public static async start(options: AppOptions): Promise<GridRushApp> {
@@ -54,15 +76,16 @@ export class GridRushApp {
             console.error(`[GridRush] ${code} : ${error.message}`);
         });
 
-        bot.mode<GridRushState, GridRushView, GameOptions>(
-            { client: GridRushApp.CLIENT_DIR, watch: options.watchClient, syncMs: CONFIG.syncMs, options: GAME_OPTIONS },
+        bot.mode<GridRushState, GridRushView, typeof MODE_OPTIONS>(
+            { client: GridRushApp.CLIENT_DIR, watch: options.watchClient, syncMs: CONFIG.syncMs, options: MODE_OPTIONS },
             (game) => {
-                new GridRushGame(game, this.letters, this.solver);
+                new GridRushGame(game, this.letters, this.dictionaries);
             },
         );
     }
 
     public async stop(): Promise<void> {
         await this.bot.close();
+        this.database?.close();
     }
 }

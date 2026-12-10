@@ -16,12 +16,14 @@ export class WordListView extends Component<HTMLElement> {
         this.el.append(h("div", { class: "word-list-title" }, h("span", { text: i18n.t("myWords") }), this.summary), this.list);
     }
 
-    public render(words: readonly FoundWord[]): void {
-        const key = words.map((word) => word.word).join();
+    /** `possible` : mode infini, nombre de mots possibles sur la grille (0 en classique). */
+    public render(words: readonly FoundWord[], possible = 0): void {
+        const key = `${possible}|${words.map((word) => word.word).join()}`;
         if (key === this.rendered) return;
         this.rendered = key;
         const total = words.reduce((sum, word) => sum + word.points, 0);
-        this.summary.textContent = `${this.i18n.t("words", { n: words.length })} · ${this.i18n.points(total)}`;
+        const count = possible > 0 ? this.i18n.t("progressWords", { n: words.length, total: possible }) : this.i18n.t("words", { n: words.length });
+        this.summary.textContent = `${count} · ${this.i18n.points(total)}`;
         if (words.length === 0) {
             this.list.replaceChildren(h("li", { class: "empty", text: this.i18n.t("noWords") }));
             return;

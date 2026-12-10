@@ -2,16 +2,21 @@
 export const CONFIG = {
     /** Compte à rebours avant chaque manche. */
     countdownMs: 3_000,
-    /** Durée d'une manche (mode classique). */
+    /** Durée d'une manche. */
     roundMs: 60_000,
     /** Durée du récap entre deux manches (et du récap final). */
     recapMs: 15_000,
     /** Une partie lancée à 2 se gagne au premier qui remporte ce nombre de manches (points non cumulés). */
     duelWins: 2,
-    /** Mode infini : la manche finit quand plus de cette part des joueurs en lice a voté pour terminer. */
-    endlessStopShare: 0.5,
     /** Fréquence d'envoi de l'état aux joueurs (bot.mode syncMs). */
     syncMs: 100,
+
+    infinite: {
+        /** Une grille du mode infini doit avoir au moins ce nombre de mots possibles dans la base… */
+        minWords: 1,
+        /** … sinon on la retire, au plus ce nombre de fois (chaque tirage parcourt la grille avec le dictionnaire). */
+        maxGridAttempts: 50,
+    },
 
     letters: {
         /** Une lettre doit peser au moins cette part des occurrences du dico pour être tirée (filtre le bruit). */

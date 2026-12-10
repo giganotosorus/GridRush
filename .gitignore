@@ -2,3 +2,4 @@ node_modules/
 client/dist/
 .env
 PROMPT.md
+database.db
