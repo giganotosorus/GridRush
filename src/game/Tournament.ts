@@ -1,11 +1,18 @@
 import { CONFIG } from "../config.ts";
 import type { OutPlayer } from "../shared/protocol.ts";
+import type { Random } from "../util/Random.ts";
+
+/** Une manche de duel jouée : son gagnant, et s'il a été tiré au sort parmi des ex æquo. */
+export interface RoundResult {
+    winner: string;
+    tie: boolean;
+}
 
 /**
  * La progression d'une partie : qui est encore en lice, qui est sorti et quand.
  * Seul en démarrant, un joueur joue une manche et la partie s'arrête.
  * À deux en démarrant (duel), chaque manche se gagne au score de la manche (les points ne se cumulent pas) :
- * le premier à CONFIG.duelWins manches gagnées l'emporte, une manche à égalité ne compte pour personne.
+ * le premier à CONFIG.duelWins manches gagnées l'emporte, une manche à égalité est attribuée au hasard.
  */
 export class Tournament {
     private readonly aliveSet: Set<string>;
@@ -33,15 +40,16 @@ export class Tournament {
 
     /**
      * Enregistre une manche de duel terminée : le meilleur score de la manche la gagne.
-     * Renvoie le gagnant de la manche, ou null si égalité en tête.
+     * À égalité en tête, le gagnant est tiré au sort (sinon deux joueurs qui ne marquent rien
+     * feraient durer le duel à l'infini). Renvoie le gagnant de la manche, ou null sans joueur.
      */
-    public addRound(scores: ReadonlyArray<{ sid: string; score: number }>): string | null {
+    public addRound(scores: ReadonlyArray<{ sid: string; score: number }>, random: Random): RoundResult | null {
+        if (scores.length === 0) return null;
         const best = Math.max(...scores.map((player) => player.score));
         const top = scores.filter((player) => player.score === best);
-        if (top.length !== 1) return null;
-        const winner = top[0]!.sid;
+        const winner = random.pick(top).sid;
         this.winsMap.set(winner, this.winsOf(winner) + 1);
-        return winner;
+        return { winner, tie: top.length > 1 };
     }
 
     public winsOf(sid: string): number {

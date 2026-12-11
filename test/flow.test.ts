@@ -303,7 +303,7 @@ test("partie complète : manches, élimination du dernier, gagnant", async () =>
     const late = await game.submit("a", PATHS[1]!);
     assert.equal(!late.ok && late.reason, "notPlaying", "pas de mot pendant le récap");
 
-    // manche 2 : égalité → personne n'est éliminé
+    // manche 2 : égalité → l'un des deux est tiré au sort et éliminé
     game.advance(CONFIG.recapMs);
     assert.equal(game.state.phase, "countdown");
     assert.equal(game.state.round, 2);
@@ -314,20 +314,33 @@ test("partie complète : manches, élimination du dernier, gagnant", async () =>
     assert.equal(!eliminatedTry.ok && eliminatedTry.reason, "notPlaying", "un éliminé ne joue plus");
     game.advance(CONFIG.roundMs);
     assert.equal(game.state.recap!.tie, true);
-    assert.deepEqual(game.state.alive.sort(), ["a", "b"]);
-
-    // manche 3 : b gagne
-    game.advance(CONFIG.recapMs + CONFIG.countdownMs);
-    assert.equal(game.state.round, 3);
-    await game.submit("b", PATHS[0]!);
-    game.advance(CONFIG.roundMs);
-    assert.equal(game.state.winner, "b", "gagnant annoncé dès le récap final");
+    const drawn = game.state.recap!.players.filter((p) => p.eliminated).map((p) => p.sid);
+    assert.equal(drawn.length, 1, "un seul éliminé au tirage au sort");
+    assert.ok(["a", "b"].includes(drawn[0]!));
+    const survivor = drawn[0] === "a" ? "b" : "a";
+    assert.deepEqual(game.state.alive, [survivor]);
+    assert.equal(game.state.winner, survivor, "gagnant annoncé dès le récap final");
     assert.equal(game.ended.length, 0);
 
     game.advance(CONFIG.recapMs);
     await flush();
     assert.equal(game.state.phase, "over");
-    assert.deepEqual(game.ended, [["b", "a", "c"]]);
+    assert.deepEqual(game.ended, [[survivor, drawn[0], "c"]]);
+});
+
+test("égalité à zéro à chaque manche : la partie finit quand même", async () => {
+    const game = setup(["a", "b", "c", "d"]);
+    await flush();
+    await game.start();
+    for (let round = 1; round <= 3; round++) {
+        game.advance(CONFIG.countdownMs + CONFIG.roundMs);
+        assert.equal(game.state.recap!.tie, true);
+        assert.equal(game.state.alive.length, 4 - round, "un éliminé par manche");
+        game.advance(CONFIG.recapMs);
+    }
+    await flush();
+    assert.equal(game.state.phase, "over");
+    assert.equal(game.ended.length, 1);
 });
 
 test("un joueur seul en lice après des abandons gagne tout de suite", async () => {
@@ -399,22 +412,26 @@ test("duel : manches gagnées, les points ne se cumulent pas", async () => {
     assert.deepEqual(game.ended, [["b", "a"]]);
 });
 
-test("duel : manche à égalité, elle ne compte pour personne", async () => {
+test("duel : manche à égalité, son gagnant est tiré au sort", async () => {
     const game = setup(["a", "b"]);
     await flush();
     await game.start();
     game.advance(CONFIG.countdownMs + CONFIG.roundMs);
-    assert.equal(game.state.recap!.tie, true);
-    assert.deepEqual(game.state.wins, {});
+    const recap = game.state.recap!;
+    assert.equal(recap.tie, true);
+    assert.ok(recap.roundWinner === "a" || recap.roundWinner === "b");
+    assert.deepEqual(game.state.wins, { [recap.roundWinner!]: 1 });
     assert.equal(game.state.winner, null);
-    for (let round = 2; round <= 3; round++) {
+
+    // Toujours à égalité : la manche suivante finit le duel, au plus tard la troisième.
+    for (let round = 2; round <= 3 && game.state.winner === null; round++) {
         game.advance(CONFIG.recapMs + CONFIG.countdownMs);
         assert.equal(game.state.round, round);
-        await game.submit("a", PATHS[0]!);
         game.advance(CONFIG.roundMs);
+        assert.equal(game.state.recap!.tie, true);
     }
-    assert.deepEqual(game.state.wins, { a: 2 });
-    assert.equal(game.state.winner, "a");
+    assert.ok(game.state.winner === "a" || game.state.winner === "b");
+    assert.equal(game.state.wins[game.state.winner!], CONFIG.duelWins);
 });
 
 test("partie solo : une manche puis fin", async () => {

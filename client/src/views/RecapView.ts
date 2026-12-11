@@ -29,8 +29,11 @@ export class RecapView extends Component<HTMLDivElement> {
         const t = this.i18n;
         this.title.textContent = t.t("recapTitle", { n: recap.round });
         const duel = state.duelWins > 0;
-        if (recap.tie) this.note.textContent = t.t(duel ? "duelTie" : "tie");
-        else if (recap.noElimination) this.note.textContent = t.t("duelNote", { name: recap.players[0]?.name ?? "?", n: state.duelWins });
+        const nameOf = (sid: string | null | undefined) => (sid ? (state.names[sid] ?? recap.players.find((player) => player.sid === sid)?.name) : undefined) ?? "?";
+        // roundWinner peut manquer dans un récap d'avant la mise à jour : le premier du classement.
+        const roundWinner = nameOf(recap.roundWinner ?? recap.players[0]?.sid);
+        if (recap.tie) this.note.textContent = duel ? t.t("duelTie", { name: roundWinner }) : t.t("tie", { name: nameOf(recap.players.find((player) => player.eliminated)?.sid) });
+        else if (recap.noElimination) this.note.textContent = t.t("duelNote", { name: roundWinner, n: state.duelWins });
         else this.note.textContent = "";
         this.note.hidden = this.note.textContent === "";
         this.players.replaceChildren(

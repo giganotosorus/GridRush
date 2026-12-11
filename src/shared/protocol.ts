@@ -51,10 +51,12 @@ export interface RoundRecap {
     round: number;
     /** Joueurs encore en lice pendant la manche, du meilleur score au moins bon. */
     players: RecapPlayer[];
-    /** Égalité à la dernière place (en duel : en tête, la manche ne compte pour personne) : personne n'est éliminé. */
+    /** Égalité à la dernière place (en duel : en tête) : l'éliminé (en duel : le gagnant de la manche) a été tiré au sort. */
     tie: boolean;
     /** Duel pas encore joué : personne n'a assez de manches gagnées, personne n'est éliminé. */
     noElimination: boolean;
+    /** Duel : le gagnant de la manche. null hors duel. */
+    roundWinner: string | null;
 }
 
 export interface OutPlayer {

@@ -19,7 +19,7 @@ export interface MatchHost {
     readonly game: MatchGame;
     readonly stats: LetterStats;
     readonly dictionaries: Dictionaries;
-    /** Hasard des grilles (une seed en ranked, pour que les deux salles aient les mêmes). */
+    /** Hasard des grilles et des tirages au sort à égalité (une seed en ranked, pour que les deux salles aient les mêmes). */
     readonly random: Random;
     /** Programme la fin de la phase en cours et la publie (state.phaseEndsAt) pour les comptes à rebours. */
     schedule(ms: number, next: () => void): void;

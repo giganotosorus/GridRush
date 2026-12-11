@@ -14,7 +14,6 @@ import { Tournament } from "./Tournament.ts";
  * Le dernier de chaque manche sort ; à deux au départ, duel en manches gagnées ; seul, une manche.
  */
 export class ClassicMatch extends Match {
-    private readonly elimination = new EliminationPolicy();
     private tournament: Tournament | null = null;
     private round: Round | null = null;
     /** La grille de la prochaine manche, tirée pendant le compte à rebours (gardée secrète jusque-là). */
@@ -102,7 +101,8 @@ export class ClassicMatch extends Match {
         const recap: RoundRecap = {
             round: round.number,
             tie: decision.tie,
-            noElimination: tournament.duel && decision.eliminated.length === 0 && !decision.tie,
+            noElimination: tournament.duel && decision.eliminated.length === 0,
+            roundWinner: decision.roundWinner,
             players: standings.map((standing) => ({
                 sid: standing.sid,
                 name: this.host.nameOf(standing.sid),
@@ -122,7 +122,9 @@ export class ClassicMatch extends Match {
         state.winner = tournament.isDecided(true) ? tournament.winner : null;
         this.host.log(
             `fin de manche ${round.number} : ` +
-                (decision.tie ? "égalité, personne n'est éliminé" : `${decision.eliminated.map((sid) => this.host.nameOf(sid)).join(", ") || "personne"} éliminé`),
+                (decision.roundWinner ? `${this.host.nameOf(decision.roundWinner)} gagne la manche${decision.tie ? " (égalité, tirage au sort)" : ""}, ` : "") +
+                `${decision.eliminated.map((sid) => this.host.nameOf(sid)).join(", ") || "personne"} éliminé` +
+                (decision.tie && !tournament.duel ? " (égalité, tirage au sort)" : ""),
         );
 
         this.host.schedule(CONFIG.recapMs, () => this.afterRecap());
@@ -134,17 +136,17 @@ export class ClassicMatch extends Match {
     }
 
     /**
-     * Hors duel : le dernier de la manche sort.
-     * En duel : le meilleur score gagne la manche (égalité : elle ne compte pour personne),
+     * Hors duel : le dernier de la manche sort (égalité : tiré au sort parmi les derniers).
+     * En duel : le meilleur score gagne la manche (égalité : tirée au sort),
      * et l'autre sort quand le gagnant atteint le nombre de manches à gagner.
      */
-    private decideElimination(tournament: Tournament, standings: readonly Standing[]): EliminationDecision {
-        if (!tournament.duel) return this.elimination.decide(standings);
-        const roundWinner = tournament.addRound(standings);
-        if (roundWinner === null) return { eliminated: [], tie: standings.length > 1 };
+    private decideElimination(tournament: Tournament, standings: readonly Standing[]): EliminationDecision & { roundWinner: string | null } {
+        if (!tournament.duel) return { ...new EliminationPolicy(this.host.random).decide(standings), roundWinner: null };
+        const round = tournament.addRound(standings, this.host.random);
+        if (round === null) return { eliminated: [], tie: false, roundWinner: null };
         const champion = tournament.duelChampion;
-        if (champion === null) return { eliminated: [], tie: false };
-        return { eliminated: standings.map((standing) => standing.sid).filter((sid) => sid !== champion), tie: false };
+        const eliminated = champion === null ? [] : standings.map((standing) => standing.sid).filter((sid) => sid !== champion);
+        return { eliminated, tie: round.tie, roundWinner: round.winner };
     }
 
     private finishMatch(): void {
