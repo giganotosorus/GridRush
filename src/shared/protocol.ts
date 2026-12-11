@@ -116,6 +116,26 @@ export interface RankedLadder {
     total: number;
 }
 
+/** Mode ranked : un joueur du duel et son élo à un moment donné. */
+export interface DuelPlayer {
+    sid: string;
+    name: string;
+    rating: number;
+    wins: number;
+    losses: number;
+    /** Rang au classement, null tant qu'il n'a fini aucun duel. */
+    rank: number | null;
+    /** Joueurs classés à ce moment-là. */
+    total: number;
+}
+
+/** Mode ranked : l'élo des deux joueurs au début du duel, puis après (dès que le gagnant est connu). */
+export interface DuelRatings {
+    before: DuelPlayer[];
+    /** null tant que le duel n'a pas de gagnant. */
+    after: DuelPlayer[] | null;
+}
+
 /** État public, vu par tous les joueurs et spectateurs de la salle. */
 export interface GridRushState {
     /** Compteur de parties de la salle (game.match) auquel cet état appartient. */
@@ -129,6 +149,8 @@ export interface GridRushState {
     round: number;
     /** Fin de la phase en cours sur l'horloge partagée (wb.now()), 0 sans limite. */
     phaseEndsAt: number;
+    /** Durée totale de la phase en cours (pour la barre de temps), 0 sans limite. */
+    phaseMs: number;
     /** 16 lettres, ligne par ligne. Vide hors des phases playing et recap. */
     grid: string[];
     /** Index de la case bonus dans `grid`, -1 sans grille. */
@@ -158,6 +180,8 @@ export interface GridRushState {
     reveal: Reveal | null;
     /** Mode ranked, phase queue : le classement et l'élo du joueur de la salle. null sinon. */
     ladder: RankedLadder | null;
+    /** Mode ranked, pendant le duel : l'élo des deux joueurs, avant et après. null sinon. */
+    duel: DuelRatings | null;
     /** Récap de la dernière manche jouée (phases recap et over). */
     recap: RoundRecap | null;
     winner: string | null;

@@ -18,6 +18,10 @@ export const CONFIG = {
         k: 32,
         /** Lignes du classement affiché pendant la recherche d'adversaire. */
         ladderSize: 10,
+        /** Écran « Adversaire trouvé ! » : compte à rebours de la manche 1 d'un duel ranked. */
+        introMs: 5_000,
+        /** Fin d'un duel sur abandon : l'écran de fin (avec l'élo) reste affiché ce temps-là avant game.end. */
+        resultMs: 10_000,
     },
 
     infinite: {
@@ -25,6 +29,8 @@ export const CONFIG = {
         minWords: 1,
         /** … sinon on la retire, au plus ce nombre de fois (chaque tirage parcourt la grille avec le dictionnaire). */
         maxGridAttempts: 50,
+        /** La révélation de fin reste affichée ce temps-là dans la partie, avant l'écran de résultats de Word Bomb. */
+        revealMs: 30_000,
     },
 
     letters: {

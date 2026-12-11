@@ -23,10 +23,11 @@ export class LadderView extends Component<HTMLElement> {
 
     /** `isMe` : celui qui regarde est le joueur de la salle (sinon un spectateur). */
     public render(ladder: RankedLadder | null, isMe: boolean): void {
+        // Appelé à chaque tick, après que le panneau l'a caché : toujours le réafficher, même sans changement.
+        this.show(ladder !== null);
         const key = JSON.stringify([ladder, isMe]);
         if (key === this.rendered) return;
         this.rendered = key;
-        this.show(ladder !== null);
         if (!ladder) return;
         const t = this.i18n;
         const player = ladder.player;

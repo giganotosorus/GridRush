@@ -1,7 +1,8 @@
 import type { HostedPlayer } from "@wordbombio/sdk";
 import type { Dictionaries } from "../../dict/Dictionaries.ts";
 import type { LetterStats } from "../../lang/LetterStats.ts";
-import type { GridRushState, GridRushView, WordResult } from "../../shared/protocol.ts";
+import { CONFIG } from "../../config.ts";
+import type { DuelPlayer, GridRushState, GridRushView, WordResult } from "../../shared/protocol.ts";
 import { Random } from "../../util/Random.ts";
 import { ClassicMatch } from "../ClassicMatch.ts";
 import { emptyState, type MatchGame, type MatchHost } from "../Match.ts";
@@ -46,6 +47,10 @@ export interface RankedDuelOptions {
  * tourne sur une « salle virtuelle » : l'état public vit ici, les vues privées et la présence des joueurs
  * dans leurs vraies salles, et les minuteurs sur un Scheduler commun. Après chaque changement (lancement, mot,
  * départ, fin de phase), l'état est recopié dans les deux salles : chacun y voit l'autre comme s'il était là.
+ *
+ * L'élo des deux joueurs est dans l'état (state.duel) : avant, pour l'écran « Adversaire trouvé ! » ;
+ * après, dès que le gagnant est connu, pour le récap de la dernière manche. Sur abandon, il n'y a pas de récap :
+ * l'écran de fin, avec l'élo, reste affiché CONFIG.ranked.resultMs avant que les salles terminent leur partie.
  */
 export class RankedDuel implements MatchHost {
     public readonly game: MatchGame;
@@ -61,6 +66,10 @@ export class RankedDuel implements MatchHost {
     private readonly match: ClassicMatch;
     private cancelTimer: (() => void) | null = null;
     private finished = false;
+    /** L'élo du duel a été enregistré. */
+    private rated = false;
+    /** Un joueur est en train d'abandonner (drop). */
+    private dropping = false;
 
     constructor(seats: readonly [RankedSeat, RankedSeat], scheduler: Scheduler, ratings: RatingStore, options: RankedDuelOptions = {}) {
         this.seats = seats;
@@ -85,7 +94,7 @@ export class RankedDuel implements MatchHost {
             },
             now: () => scheduler.now(),
         };
-        this.match = new ClassicMatch(this);
+        this.match = new ClassicMatch(this, { firstCountdownMs: CONFIG.ranked.introMs });
     }
 
     public get stats(): LetterStats {
@@ -103,6 +112,7 @@ export class RankedDuel implements MatchHost {
             this.game.state.names[seat.player.sid] = seat.player.name;
             this.tally.join(seat.player.sid, seat.player);
         }
+        this.game.state.duel = { before: this.standings(), after: null };
         this.log(`duel ${this.seats.map((seat) => seat.player.name).join(" contre ")} en ${this.game.language}`);
         this.run(() => this.match.begin(this.seats.map((seat) => seat.player.sid)));
     }
@@ -114,14 +124,33 @@ export class RankedDuel implements MatchHost {
 
     /** Un joueur quitte sa salle, y passe spectateur, ou sa salle arrête la partie : il abandonne. */
     public drop(player: HostedPlayer): void {
-        if (!this.finished) this.run(() => this.match.drop(player));
+        if (this.finished) return;
+        this.dropping = true;
+        try {
+            this.run(() => this.match.drop(player));
+        } finally {
+            this.dropping = false;
+        }
     }
 
     /** Applique un changement, puis le recopie dans les salles. */
     private run<T>(change: () => T): T {
         const result = change();
-        if (!this.finished) this.publish();
+        if (!this.finished) {
+            // Gagnant connu (récap de la dernière manche) : l'élo est calculé tout de suite, pour s'y afficher.
+            if (this.game.state.winner !== null) this.rate();
+            this.publish();
+        }
         return result;
+    }
+
+    /** L'élo et le rang de chaque joueur, maintenant. */
+    private standings(): DuelPlayer[] {
+        return this.seats.map((seat) => ({
+            sid: seat.player.sid,
+            name: seat.player.name,
+            ...this.ratings.standing({ userId: seat.player.userId, name: seat.player.name }),
+        }));
     }
 
     private publish(): void {
@@ -135,6 +164,7 @@ export class RankedDuel implements MatchHost {
     public schedule(ms: number, next: () => void): void {
         this.cancelSchedule();
         this.game.state.phaseEndsAt = this.scheduler.now() + ms;
+        this.game.state.phaseMs = ms;
         this.cancelTimer = this.scheduler.after(ms, () => {
             this.cancelTimer = null;
             if (!this.finished) this.run(next);
@@ -146,27 +176,46 @@ export class RankedDuel implements MatchHost {
         this.cancelTimer = null;
     }
 
-    /** Fin du duel : chaque salle termine sa partie, gagnée ou perdue pour son joueur. */
+    /**
+     * Fin du duel : chaque salle termine sa partie, gagnée ou perdue pour son joueur.
+     * Sur abandon, l'élo n'a été vu dans aucun récap : l'écran de fin reste affiché un moment avant.
+     */
     public end(ranking: readonly string[]): void {
         this.cancelSchedule();
+        const state = this.game.state;
+        const winner = state.winner;
+        if (winner !== null) this.rate();
+        const linger = this.dropping && state.duel?.after != null;
+        state.phaseEndsAt = linger ? this.scheduler.now() + CONFIG.ranked.resultMs : 0;
+        state.phaseMs = linger ? CONFIG.ranked.resultMs : 0;
         this.publish();
         this.finished = true;
-        const winner = this.game.state.winner;
-        this.rate(winner);
         this.saveStats(winner);
-        for (const seat of this.seats) if (!seat.detached) seat.finish(ranking, winner);
+        const finish = (): void => {
+            for (const seat of this.seats) if (!seat.detached) seat.finish(ranking, winner);
+        };
+        if (linger) this.scheduler.after(CONFIG.ranked.resultMs, finish);
+        else finish();
     }
 
-    /** L'élo bouge quand le duel a un gagnant (un abandon est une défaite) ; pas entre deux sessions du même compte. */
-    private rate(winner: string | null): void {
-        const won = this.seats.find((seat) => seat.player.sid === winner);
+    /**
+     * Une fois, dès que le duel a un gagnant : l'élo bouge (un abandon est une défaite), pas entre deux sessions
+     * du même compte. Les élos d'après vont dans l'état.
+     */
+    private rate(): void {
+        const state = this.game.state;
+        if (this.rated || state.winner === null) return;
+        this.rated = true;
+        const won = this.seats.find((seat) => seat.player.sid === state.winner);
         const lost = this.seats.find((seat) => seat !== won);
-        if (!won || !lost || won.player.userId === lost.player.userId) return;
-        const result = this.ratings.recordDuel(
-            { userId: won.player.userId, name: won.player.name },
-            { userId: lost.player.userId, name: lost.player.name },
-        );
-        this.log(`élo : ${result.winner.name} ${result.winner.rating}, ${result.loser.name} ${result.loser.rating}`);
+        if (won && lost && won.player.userId !== lost.player.userId) {
+            const result = this.ratings.recordDuel(
+                { userId: won.player.userId, name: won.player.name },
+                { userId: lost.player.userId, name: lost.player.name },
+            );
+            this.log(`élo : ${result.winner.name} ${result.winner.rating}, ${result.loser.name} ${result.loser.rating}`);
+        }
+        if (state.duel) state.duel.after = this.standings();
     }
 
     public placed(sid: string, word: string): void {

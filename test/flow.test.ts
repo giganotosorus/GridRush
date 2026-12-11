@@ -544,6 +544,18 @@ test("mode infini : un mot accepté hors base devient possible ; tout placer fin
     const reveal = game.state.reveal!;
     assert.deepEqual(reveal.words, [{ word, by: ["b"] }]);
     assert.deepEqual(reveal.players.map((p) => [p.sid, p.count, p.status]), [["b", 1, "complete"], ["a", 0, "playing"]]);
+    // La révélation reste affichée dans la partie avant l'écran de résultats de Word Bomb.
+    assert.deepEqual(game.ended, [], "pas encore de game.end pendant la révélation");
+    assert.equal(game.state.phaseEndsAt, game.now() + CONFIG.infinite.revealMs);
+    await game.input("a", GIVE_UP_INPUT);
+    game.advance(CONFIG.infinite.revealMs - 1);
+    await flush();
+    assert.deepEqual(game.ended, []);
+    game.advance(1);
+    await flush();
+    assert.equal(game.state.phase, "over");
+    assert.equal(game.state.phaseEndsAt, 0);
+    assert.equal(game.state.reveal, reveal, "la révélation reste affichée après la fin");
     assert.deepEqual(game.ended, [["b", "a"]]);
     assert.deepEqual(game.endScores, [{ b: 1, a: 0 }], "scores = nombre de mots");
 });
@@ -588,6 +600,9 @@ test("mode infini : un mot possible refusé sort de la base et des mots possible
     assert.ok(reveal.words.every((entry) => entry.word !== word), "le mot refusé n'est plus révélé");
     assert.deepEqual(reveal.words.filter((entry) => entry.by.length > 0).map((entry) => entry.by), [["b"]]);
     assert.deepEqual(reveal.players.map((p) => [p.sid, p.status]), [["b", "gaveUp"], ["a", "gaveUp"], ["c", "left"]]);
+    assert.deepEqual(game.ended, [], "tout le monde a abandonné : la révélation s'affiche d'abord");
+    game.advance(CONFIG.infinite.revealMs);
+    await flush();
     assert.deepEqual(game.ended, [["b", "a"]], "c a quitté la salle");
     // La révélation correspond au solveur sur la base mise à jour.
     const solved = GridSolver.solve(new Grid(game.state.grid, game.state.bonusCell), new Dictionaries(store).list("fr-FR")!);
@@ -613,17 +628,29 @@ test("ranked : deux salles appariées, mêmes grilles, l'adversaire apparaît pa
         assert.equal(room.state.names["a"], "A");
         assert.equal(room.state.names["b"], "B");
         assert.equal(room.state.duelWins, CONFIG.duelWins);
-        assert.equal(room.state.phaseEndsAt, room.now() + CONFIG.countdownMs);
+        // Écran « Adversaire trouvé ! » : compte à rebours allongé, élos de départ des deux joueurs.
+        assert.equal(room.state.phaseEndsAt, room.now() + CONFIG.ranked.introMs);
+        assert.equal(room.state.phaseMs, CONFIG.ranked.introMs);
+        assert.deepEqual(
+            room.state.duel,
+            {
+                before: ["a", "b"].map((sid) => ({ sid, name: sid.toUpperCase(), rating: CONFIG.ranked.initialRating, wins: 0, losses: 0, rank: null, total: 0 })),
+                after: null,
+            },
+        );
     }
 
-    scheduler.advance(CONFIG.countdownMs);
+    scheduler.advance(CONFIG.ranked.introMs);
     assert.equal(room1.state.phase, "playing");
+    assert.equal(room1.state.phaseMs, CONFIG.roundMs);
     assert.equal(room1.state.grid.length, Grid.CELLS);
     assert.deepEqual(room1.state.grid, room2.state.grid, "même grille");
     assert.equal(room1.state.bonusCell, room2.state.bonusCell);
 
     // Manche 1 : b marque, son score apparaît dans la salle de a ; ses mots restent dans sa vue privée.
+    const endsAt = room1.state.phaseEndsAt;
     assert.equal((await room2.submit("b", PATHS[0]!)).ok, true);
+    assert.ok(Math.abs(room1.state.phaseEndsAt - endsAt) < 5 && room1.state.phaseMs === CONFIG.roundMs, "un mot ne relance pas le chrono");
     assert.ok(room1.state.scores["b"]! > 0);
     assert.equal(room1.state.wordCounts["b"], 1);
     assert.equal(room2.view("b").words.length, 1);
@@ -649,6 +676,15 @@ test("ranked : deux salles appariées, mêmes grilles, l'adversaire apparaît pa
     scheduler.advance(CONFIG.roundMs);
     assert.equal(room1.state.winner, "b");
     assert.equal(room1.state.recap!.players[0]!.score > 0, true);
+    // L'élo est calculé dès que le gagnant est connu, pour le récap de la dernière manche.
+    const after = room1.state.duel!.after!;
+    const gain = CONFIG.ranked.k / 2;
+    assert.deepEqual(
+        after.map((p) => [p.sid, p.rating, p.wins, p.losses, p.rank, p.total]),
+        [["a", CONFIG.ranked.initialRating - gain, 0, 1, 2, 2], ["b", CONFIG.ranked.initialRating + gain, 1, 0, 1, 2]],
+    );
+    assert.deepEqual(room2.state.duel, room1.state.duel);
+    assert.deepEqual(room1.ended, [], "le récap s'affiche avant la fin");
 
     scheduler.advance(CONFIG.recapMs);
     await flush();
@@ -667,12 +703,19 @@ test("ranked : l'adversaire qui part abandonne, l'autre gagne tout de suite", as
     const { scheduler, room1, room2 } = await rankedRooms();
     await room1.start();
     await room2.start();
-    scheduler.advance(CONFIG.countdownMs);
+    scheduler.advance(CONFIG.ranked.introMs);
     await room2.leave("b");
     await flush();
     assert.equal(room1.state.phase, "over");
     assert.equal(room1.state.winner, "a");
     assert.equal(room1.state.out[0]!.reason, "left");
+    // Pas de récap sur abandon : l'écran de fin montre l'élo un moment avant la fin de la partie.
+    assert.equal(room1.state.duel!.after!.find((p) => p.sid === "a")!.wins, 1);
+    assert.equal(room1.state.phaseEndsAt, room1.now() + CONFIG.ranked.resultMs);
+    assert.deepEqual(room1.ended, []);
+    scheduler.advance(CONFIG.ranked.resultMs);
+    await flush();
+    assert.equal(room1.state.phase, "over");
     assert.deepEqual(room1.ended, [["a"]]);
     assert.deepEqual(room2.ended, [[]], "plus personne dans la salle de b : partie annulée");
     scheduler.advance(CONFIG.roundMs);
@@ -683,12 +726,15 @@ test("ranked : une salle qui arrête la partie fait gagner l'autre", async () =>
     const { scheduler, room1, room2 } = await rankedRooms();
     await room1.start();
     await room2.start();
-    scheduler.advance(CONFIG.countdownMs);
+    scheduler.advance(CONFIG.ranked.introMs);
     await room1.stop();
     await flush();
     assert.equal(room1.state.phase, "waiting");
     assert.deepEqual(room1.ended, [], "la salle arrêtée n'envoie pas de résultat");
     assert.equal(room2.state.winner, "b");
+    scheduler.advance(CONFIG.ranked.resultMs);
+    await flush();
+    assert.deepEqual(room1.ended, []);
     assert.deepEqual(room2.ended, [["b"]]);
 });
 
@@ -730,6 +776,50 @@ test("ranked : file d'attente (départ, même compte, autre langue)", async () =
     assert.equal(english.state.phase, "queue");
 });
 
+test("ranked : jamais deux duels de suite contre le même compte (sauf option rematch en dev)", async () => {
+    for (const rematch of [false, true]) {
+        const scheduler = new FakeScheduler();
+        const queue = new RankedQueue(scheduler, { rematch });
+        const room1 = setup(["a"], { mode: "ranked", queue });
+        const room2 = setup(["b"], { mode: "ranked", queue });
+        await flush();
+
+        // Premier duel a contre b, abandonné pendant l'écran « Adversaire trouvé ! » : il compte quand même.
+        await room1.start();
+        await room2.start();
+        assert.equal(room1.state.phase, "countdown");
+        await room2.stop();
+        scheduler.advance(CONFIG.ranked.resultMs);
+        await flush();
+        assert.deepEqual(room1.ended, [["a"]]);
+
+        await room1.start();
+        await room2.start();
+        if (rematch) {
+            assert.equal(queue.size, 0, "rematch : revanche autorisée");
+            continue;
+        }
+        assert.equal(queue.size, 2, "a et b attendent tous les deux un autre adversaire");
+        assert.equal(room1.state.phase, "queue");
+        assert.equal(room2.state.phase, "queue");
+
+        // c arrive : il affronte le premier arrivé, a ; b attend toujours.
+        const room3 = setup(["c"], { mode: "ranked", queue });
+        await flush();
+        await room3.start();
+        assert.deepEqual([...room3.state.alive].sort(), ["a", "c"]);
+        assert.equal(room2.state.phase, "queue");
+
+        // b ne peut pas affronter a, mais c, son dernier adversaire n'étant pas b, oui.
+        await room1.leave("a");
+        scheduler.advance(CONFIG.ranked.resultMs);
+        await flush();
+        await room3.start();
+        assert.deepEqual([...room3.state.alive].sort(), ["b", "c"]);
+        assert.equal(queue.size, 0);
+    }
+});
+
 test("ranked : en dev, un compte peut s'affronter lui-même dans deux salles", async () => {
     const queue = new RankedQueue(new FakeScheduler(), { sameAccount: true });
     const first = setup([], { mode: "ranked", queue });
@@ -761,7 +851,7 @@ test("ranked : élo et classement pendant la recherche, mis à jour après chaqu
     // Duel : b gagne par abandon de a ; l'élo bouge, et plus de classement hors de la file.
     await room2.start();
     assert.equal(room1.state.ladder, null);
-    scheduler.advance(CONFIG.countdownMs);
+    scheduler.advance(CONFIG.ranked.introMs);
     await room1.leave("a");
     await flush();
     assert.equal(ratings.get("b")!.rating, CONFIG.ranked.initialRating + CONFIG.ranked.k / 2);
@@ -785,11 +875,12 @@ test("ranked : un compte contre lui-même (dev) ne change pas son élo", async (
     await flush();
     await first.start();
     await second.start();
-    scheduler.advance(CONFIG.countdownMs);
+    scheduler.advance(CONFIG.ranked.introMs);
     await second.leave("s2");
     await flush();
     assert.equal(first.state.winner, "s1");
     assert.equal(ratings.get("sam"), null);
+    assert.deepEqual(first.state.duel!.after, first.state.duel!.before, "récap d'élo : rien n'a bougé");
 });
 
 // ───────────────────────── Statistiques des joueurs ─────────────────────────
@@ -871,6 +962,7 @@ test("statistiques : partie arrêtée non comptée ; partie solo jouée mais pas
     await infinite.submit("b", PATHS[0]!);
     await infinite.input("a", GIVE_UP_INPUT);
     await infinite.input("b", GIVE_UP_INPUT);
+    infinite.advance(CONFIG.infinite.revealMs);
     await flush();
     assert.equal(infinite.state.phase, "over");
     assert.equal(infinite.state.winner, "b");
@@ -888,7 +980,7 @@ test("statistiques : un duel ranked compte une fois pour chacun, avec l'adversai
     await flush();
     await room1.start();
     await room2.start();
-    scheduler.advance(CONFIG.countdownMs);
+    scheduler.advance(CONFIG.ranked.introMs);
     const word = wordsOn(room2, [PATHS[0]!])[0]!;
     await room2.submit("b", PATHS[0]!);
     await room2.leave("b");

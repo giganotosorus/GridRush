@@ -4,7 +4,7 @@ import { Grid } from "../grid/Grid.ts";
 import { GridGenerator } from "../grid/GridGenerator.ts";
 import type { RoundRecap, WordResult } from "../shared/protocol.ts";
 import { EliminationPolicy, type EliminationDecision } from "./EliminationPolicy.ts";
-import { Match } from "./Match.ts";
+import { Match, type MatchHost } from "./Match.ts";
 import { PlayerRound } from "./PlayerRound.ts";
 import { Round, type Standing, type Submission } from "./Round.ts";
 import { Tournament } from "./Tournament.ts";
@@ -14,10 +14,17 @@ import { Tournament } from "./Tournament.ts";
  * Le dernier de chaque manche sort ; à deux au départ, duel en manches gagnées ; seul, une manche.
  */
 export class ClassicMatch extends Match {
+    /** Compte à rebours de la manche 1 (le ranked l'allonge pour l'écran « Adversaire trouvé ! »). */
+    private readonly firstCountdownMs: number;
     private tournament: Tournament | null = null;
     private round: Round | null = null;
     /** La grille de la prochaine manche, tirée pendant le compte à rebours (gardée secrète jusque-là). */
     private nextGrid: Grid | null = null;
+
+    constructor(host: MatchHost, options: { firstCountdownMs?: number } = {}) {
+        super(host);
+        this.firstCountdownMs = options.firstCountdownMs ?? CONFIG.countdownMs;
+    }
 
     public begin(players: readonly string[]): void {
         this.tournament = new Tournament(players);
@@ -75,7 +82,7 @@ export class ClassicMatch extends Match {
         state.winner = null;
         for (const sid of this.game.players.keys()) this.setView(sid, []);
 
-        this.host.schedule(CONFIG.countdownMs, () => this.startPlaying());
+        this.host.schedule(number === 1 ? this.firstCountdownMs : CONFIG.countdownMs, () => this.startPlaying());
     }
 
     private startPlaying(): void {

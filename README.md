@@ -22,6 +22,7 @@ Autres commandes : `npm test`, `npm run typecheck`, `npm run freq` (voir plus ba
 - `RANKED_RATINGS_PATH` : les élos du dev, par défaut `data/ranked-ratings.dev.json` (jamais le fichier de la prod).
 - `STATS_DB_PATH` : les statistiques des joueurs du dev, par défaut `data/player-stats.dev.db` (jamais la base de la prod).
 - `GRIDRUSH_RANKED_SAME_ACCOUNT=1` : en ranked, un compte peut s'affronter lui-même (deux salles dans deux onglets), pour tester seul (son élo ne bouge pas). Réservé au dev.
+- `GRIDRUSH_RANKED_REMATCH=1` : en ranked, deux comptes peuvent s'affronter plusieurs fois de suite (sinon interdit, contre les doubles comptes), pour tester à deux comptes. Réservé au dev.
 
 ## Règles
 

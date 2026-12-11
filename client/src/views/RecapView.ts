@@ -2,6 +2,7 @@ import type { GridRushState, RoundRecap } from "../../../src/shared/protocol.ts"
 import type { I18n } from "../I18n.ts";
 import { h } from "../util/dom.ts";
 import { Component } from "./Component.ts";
+import { EloView } from "./EloView.ts";
 import { HeaderView } from "./HeaderView.ts";
 import { WordListView } from "./WordListView.ts";
 
@@ -12,16 +13,20 @@ export class RecapView extends Component<HTMLDivElement> {
     private readonly note = h("p", { class: "recap-note" });
     private readonly players = h("div", { class: "recap-players" });
     private readonly footer = h("p", { class: "recap-footer" });
+    private readonly elo: EloView;
     private rendered: RoundRecap | null = null;
     private renderedMe: string | null = null;
 
     constructor(i18n: I18n) {
         super(h("div", { class: "panel recap" }));
         this.i18n = i18n;
-        this.el.append(this.title, this.note, this.players, this.footer);
+        this.elo = new EloView(i18n);
+        this.el.append(this.title, this.note, this.elo.el, this.players, this.footer);
     }
 
     public render(state: GridRushState, me: string | null): void {
+        // Ranked : l'élo arrive avec le récap de la dernière manche.
+        this.elo.render(state, me);
         const recap = state.recap;
         if (!recap || (recap === this.rendered && me === this.renderedMe)) return;
         this.rendered = recap;

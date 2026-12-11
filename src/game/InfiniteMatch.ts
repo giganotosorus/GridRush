@@ -14,7 +14,8 @@ import { Round, type Standing, type Submission } from "./Round.ts";
  * Les mots possibles viennent de la base de mots (GridSolver) ; le serveur Word Bomb reste seul juge :
  * un mot accepté qui n'y était pas s'ajoute aux mots possibles, un mot possible refusé en sort.
  * La partie finit dès qu'un joueur a placé tous les mots possibles, ou quand plus personne ne cherche
- * (abandons et départs). Tous les mots sont alors révélés. Classement au nombre de mots, puis aux points.
+ * (abandons et départs). Tous les mots sont alors révélés, pendant CONFIG.infinite.revealMs avant game.end.
+ * Classement au nombre de mots, puis aux points.
  */
 export class InfiniteMatch extends Match {
     private readonly dictionary: WordList;
@@ -137,14 +138,21 @@ export class InfiniteMatch extends Match {
 
         const state = this.state;
         state.phase = "over";
-        state.phaseEndsAt = 0;
         state.total = this.solutions.size;
         state.reveal = reveal;
         state.winner = winner?.sid ?? null;
         this.host.log(`partie infinie finie, gagnant : ${winner ? `${winner.name} (${winner.count}/${this.solutions.size} mots)` : "personne"}`);
+        // La révélation s'affiche dans la partie : game.end passerait tout de suite à l'écran de résultats de Word Bomb.
+        this.host.schedule(CONFIG.infinite.revealMs, () => this.endMatch());
+    }
+
+    /** Termine la partie côté Word Bomb, avec le classement de la révélation. */
+    private endMatch(): void {
+        const players = this.state.reveal?.players ?? [];
+        this.state.phaseEndsAt = 0;
         this.host.end(
-            reveal.players.map((player) => player.sid),
-            Object.fromEntries(reveal.players.map((player) => [player.sid, player.count])),
+            players.map((player) => player.sid),
+            Object.fromEntries(players.map((player) => [player.sid, player.count])),
         );
     }
 
@@ -209,6 +217,10 @@ export class InfiniteMatch extends Match {
             for (const word of GridSolver.solve(grid, this.dictionary)) this.solutions.add(word);
             for (const player of players) for (const found of player.words) this.solutions.add(found.word);
             state.total = this.solutions.size;
+        } else if (state.phase === "over" && state.reveal) {
+            // Reprise pendant la révélation : on la laisse finir son temps.
+            this.host.schedule(Math.max(0, state.phaseEndsAt - this.game.now()), () => this.endMatch());
+            return;
         } else {
             this.finish();
             return;

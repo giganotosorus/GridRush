@@ -268,6 +268,25 @@ html, body {
 .ladder-row.player { background: rgba(91, 140, 255, 0.15); border-radius: 6px; }
 .ladder-row.player .name { font-weight: 700; }
 .ladder-gap { text-align: center; color: var(--muted); }
+.versus { display: flex; align-items: stretch; justify-content: center; gap: 10px; width: 100%; max-width: 30em; }
+.versus-card { flex: 1 1 0; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 12px; border-radius: var(--radius); background: var(--bg); border: 1px solid var(--line); min-width: 0; }
+.versus-card.me { border-color: var(--accent); }
+.versus-name { font-weight: 700; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.versus-rating { font-size: 2rem; font-weight: 900; color: var(--accent); line-height: 1.1; }
+.versus-rank { font-weight: 600; font-size: 0.9rem; }
+.versus-record { color: var(--muted); font-size: 0.85rem; }
+.versus-vs { align-self: center; font-weight: 900; color: var(--muted); }
+.elo { margin: 4px auto 10px; max-width: 30em; }
+.elo h3 { margin: 0 0 6px; font-size: 1rem; text-align: center; }
+.elo-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.elo-row { display: grid; grid-template-columns: 1fr auto auto; grid-template-areas: "name ratings delta" "detail detail detail"; column-gap: 10px; padding: 6px 10px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); }
+.elo-row.me { border-color: var(--accent); }
+.elo-row .name { grid-area: name; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.elo-ratings { grid-area: ratings; font-variant-numeric: tabular-nums; }
+.elo-delta { grid-area: delta; font-weight: 800; color: var(--muted); font-variant-numeric: tabular-nums; }
+.elo-delta.up { color: var(--ok); }
+.elo-delta.down { color: var(--ko); }
+.elo-detail { grid-area: detail; color: var(--muted); font-size: 0.85rem; }
 .ladder-empty { margin: 0; color: var(--muted); font-size: 0.9rem; }
 
 .recap-title, .final-title { margin: 0 0 4px; text-align: center; }
@@ -296,13 +315,12 @@ html, body {
 .final-row .wins { margin-left: 8px; color: var(--gold); letter-spacing: 2px; }
 
 /* Révélation du mode infini */
+.reveal-countdown { margin: 0 0 4px; text-align: center; color: var(--muted); font-weight: 600; }
 .reveal-ranking { margin: 8px auto 0; padding-left: 1.6em; max-width: 30em; }
 .reveal-groups { display: flex; flex-direction: column; gap: 10px; }
 .reveal-group h4 { margin: 0 0 4px; color: var(--muted); font-size: 0.85rem; font-weight: 700; }
-.reveal-chip { cursor: default; }
-.reveal-chip.missed { background: transparent; border-style: dashed; color: var(--muted); font-weight: 600; }
-.reveal-chip.mine { border-color: var(--accent); background: var(--accent-soft); }
-.chip-by { color: var(--muted); font-weight: 600; font-size: 0.8rem; max-width: 12em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reveal-chip { cursor: default; color: var(--muted); font-weight: 600; }
+.reveal-chip.mine { border-color: var(--accent); background: var(--accent-soft); color: var(--text); font-weight: 700; }
 
 /* ───────── Mots ───────── */
 

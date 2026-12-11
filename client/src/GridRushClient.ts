@@ -241,8 +241,14 @@ export class GridRushClient {
         this.header.tick(state, now);
         this.director.onTick(state, now);
         if (state.phase === "queue") this.message.queue(now - state.startedAt, state.ladder, this.isPlaying(state));
-        if (state.phase === "countdown") this.message.countdown(state.round, state.phaseEndsAt > 0 ? state.phaseEndsAt - now : null);
+        if (state.phase === "countdown") {
+            const msLeft = state.phaseEndsAt > 0 ? state.phaseEndsAt - now : null;
+            if (state.mode === "ranked" && state.round === 1 && state.duel) this.message.duelIntro(state.duel, this.me, msLeft, state.duelWins);
+            else this.message.countdown(state.round, msLeft);
+        }
+        if (state.phase === "over" && state.mode !== "infinite") this.final.tick(state, now);
         if (state.phase === "recap") this.recap.tick(state, now);
+        if (state.phase === "over" && state.mode === "infinite") this.reveal.tick(state, now);
     }
 
     private showPanel(panel: "message" | "recap" | "final" | "reveal" | null): void {

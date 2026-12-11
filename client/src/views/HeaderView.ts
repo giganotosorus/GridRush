@@ -15,9 +15,6 @@ export class HeaderView extends Component<HTMLElement> {
     private readonly bar = h("div", { class: "timebar-fill" });
     private readonly scores = h("ol", { class: "scores" });
     private renderedScores = "";
-    /** Durée totale de la phase en cours, pour la barre de temps. */
-    private phaseLength = 0;
-    private phaseEndsAt = 0;
 
     constructor(i18n: I18n) {
         super(h("header", { class: "header" }));
@@ -43,10 +40,6 @@ export class HeaderView extends Component<HTMLElement> {
         else if (state.mode === "ranked") this.round.textContent = `${this.i18n.t("ranked")} · ${this.i18n.round(state.round)}`;
         else this.round.textContent = this.i18n.round(state.round);
         this.el.classList.toggle("untimed", infinite);
-        if (state.phaseEndsAt !== this.phaseEndsAt) {
-            this.phaseEndsAt = state.phaseEndsAt;
-            this.phaseLength = Math.max(1, state.phaseEndsAt - now);
-        }
         this.el.classList.toggle("playing", state.phase === "playing");
         this.renderScores(state, me, active);
     }
@@ -65,7 +58,9 @@ export class HeaderView extends Component<HTMLElement> {
         const seconds = Math.ceil(left / 1000);
         this.clock.textContent = timed ? HeaderView.clockText(seconds) : "";
         this.clock.classList.toggle("urgent", timed && seconds <= 10);
-        this.bar.style.width = timed ? `${(100 * left) / this.phaseLength}%` : "0%";
+        // phaseMs : durée de la phase donnée par le serveur (un état d'avant la mise à jour n'en a pas : barre pleine).
+        const length = Math.max(left, state.phaseMs ?? 0, 1);
+        this.bar.style.width = timed ? `${(100 * left) / length}%` : "0%";
     }
 
     private static clockText(seconds: number): string {

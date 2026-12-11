@@ -30,6 +30,7 @@ export class GridRushApp {
     /** Une file ranked pour toutes les salles : c'est elle qui apparie des joueurs de salles différentes. */
     private readonly rankedQueue = new RankedQueue(systemScheduler, {
         sameAccount: process.env.GRIDRUSH_RANKED_SAME_ACCOUNT === "1",
+        rematch: process.env.GRIDRUSH_RANKED_REMATCH === "1",
         ratings: new RatingStore(path.resolve(GridRushApp.ROOT, process.env.RANKED_RATINGS_PATH?.trim() || "data/ranked-ratings.json")),
         playerStats: this.playerStats,
     });
@@ -91,6 +92,7 @@ export class GridRushApp {
         const bot = this.bot;
         console.log(`[GridRush] connecté en tant que ${bot.me.name}`);
         if (process.env.GRIDRUSH_RANKED_SAME_ACCOUNT === "1") console.warn("[GridRush] ranked : un compte peut s'affronter lui-même (GRIDRUSH_RANKED_SAME_ACCOUNT=1, réservé au dev).");
+        if (process.env.GRIDRUSH_RANKED_REMATCH === "1") console.warn("[GridRush] ranked : deux duels de suite contre le même compte autorisés (GRIDRUSH_RANKED_REMATCH=1, réservé au dev).");
         if (!bot.capabilities.mode) {
             console.warn("[GridRush] Game mode est désactivé : active-le dans l'onglet Applications de wordbomb.io/bots.");
         }

@@ -4,16 +4,14 @@ import type { I18n } from "../I18n.ts";
 import { h } from "../util/dom.ts";
 import { Component } from "./Component.ts";
 
-/** Noms affichés à côté d'un mot avant de passer à « +N ». */
-const MAX_NAMES = 2;
-
 /**
  * Fin du mode infini : le classement, puis tous les mots possibles groupés par longueur,
- * chacun marqué par les joueurs qui l'ont trouvé (les mots que personne n'a trouvés sont grisés).
+ * ceux que le joueur a trouvés d'une autre couleur (sans dire qui a trouvé les autres).
  */
 export class RevealView extends Component<HTMLDivElement> {
     private readonly i18n: I18n;
     private readonly title = h("h2", { class: "final-title" });
+    private readonly countdown = h("p", { class: "reveal-countdown" });
     private readonly ranking = h("ol", { class: "reveal-ranking" });
     private readonly wordsTitle = h("h3", { class: "final-subtitle" });
     private readonly groups = h("div", { class: "reveal-groups" });
@@ -23,7 +21,7 @@ export class RevealView extends Component<HTMLDivElement> {
     constructor(i18n: I18n) {
         super(h("div", { class: "panel reveal" }));
         this.i18n = i18n;
-        this.el.append(this.title, this.ranking, this.wordsTitle, this.groups);
+        this.el.append(this.title, this.countdown, this.ranking, this.wordsTitle, this.groups);
     }
 
     public render(state: GridRushState, me: string | null): void {
@@ -42,8 +40,14 @@ export class RevealView extends Component<HTMLDivElement> {
 
         const found = reveal.words.filter((word) => word.by.length > 0).length;
         this.wordsTitle.textContent = t.t("revealWords", { found, total });
-        const names = new Map(reveal.players.map((player) => [player.sid, player.name]));
-        this.groups.replaceChildren(...RevealView.byLength(reveal.words).map(([length, words]) => this.group(length, words, names, me)));
+        this.groups.replaceChildren(...RevealView.byLength(reveal.words).map(([length, words]) => this.group(length, words, me)));
+    }
+
+    /** Le temps qui reste avant l'écran de résultats de Word Bomb. */
+    public tick(state: GridRushState, now: number): void {
+        const seconds = state.phaseEndsAt > 0 ? Math.max(0, Math.ceil((state.phaseEndsAt - now) / 1000)) : 0;
+        this.countdown.textContent = seconds > 0 ? this.i18n.t("endIn", { s: seconds }) : "";
+        this.countdown.hidden = seconds === 0;
     }
 
     private playerRow(player: RevealPlayer, total: number, winner: boolean, isMe: boolean): HTMLLIElement {
@@ -57,28 +61,18 @@ export class RevealView extends Component<HTMLDivElement> {
         );
     }
 
-    private group(length: number, words: readonly RevealWord[], names: ReadonlyMap<string, string>, me: string | null): HTMLElement {
+    private group(length: number, words: readonly RevealWord[], me: string | null): HTMLElement {
         return h(
             "section",
             { class: "reveal-group" },
             h("h4", { text: `${this.i18n.t("revealLength", { n: length })} (${words.length})` }),
-            h("ul", { class: "words" }, ...words.map((word) => this.chip(word, names, me))),
+            h("ul", { class: "words" }, ...words.map((word) => RevealView.chip(word, me))),
         );
     }
 
-    private chip(word: RevealWord, names: ReadonlyMap<string, string>, me: string | null): HTMLLIElement {
-        const t = this.i18n;
-        const finders = word.by.map((sid) => names.get(sid) ?? "?");
-        const classes = ["chip", "reveal-chip", finders.length > 0 ? "found" : "missed"];
-        if (me !== null && word.by.includes(me)) classes.push("mine");
-        const shown = finders.slice(0, MAX_NAMES).join(", ") + (finders.length > MAX_NAMES ? ` +${finders.length - MAX_NAMES}` : "");
-        const label = finders.length > 0 ? t.t("foundBy", { names: finders.join(", ") }) : t.t("foundByNobody");
-        return h(
-            "li",
-            { class: classes.join(" "), attrs: { title: label } },
-            h("span", { class: "chip-word", text: word.word }),
-            finders.length > 0 && h("span", { class: "chip-by", text: shown }),
-        );
+    private static chip(word: RevealWord, me: string | null): HTMLLIElement {
+        const mine = me !== null && word.by.includes(me);
+        return h("li", { class: `chip reveal-chip${mine ? " mine" : ""}` }, h("span", { class: "chip-word", text: word.word }));
     }
 
     /** Groupes de mots de même longueur, du plus long au plus court (l'ordre des mots est gardé). */

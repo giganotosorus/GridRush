@@ -115,6 +115,19 @@ export class RatingStore {
         });
     }
 
+    /** L'élo, le bilan et le rang d'un joueur (élo de départ s'il n'a jamais joué), et le nombre de joueurs classés. */
+    public standing(player: RatedPlayer): { rating: number; wins: number; losses: number; rank: number | null; total: number } {
+        const ranking = this.ranking();
+        const known = this.get(player.userId);
+        return {
+            rating: known?.rating ?? CONFIG.ranked.initialRating,
+            wins: known?.wins ?? 0,
+            losses: known?.losses ?? 0,
+            rank: ranking.find((row) => row.userId === player.userId)?.rank ?? null,
+            total: ranking.length,
+        };
+    }
+
     /** Ce que voit la salle d'un joueur pendant sa recherche : les premiers, et lui. */
     public ladder(player: RatedPlayer, size: number = CONFIG.ranked.ladderSize): RankedLadder {
         const ranking = this.ranking();

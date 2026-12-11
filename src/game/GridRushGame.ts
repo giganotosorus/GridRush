@@ -151,10 +151,11 @@ export class GridRushGame implements MatchHost {
         this.tally = null;
         this.cancelPhaseTimer = null;
         this.match = null;
-        // Une partie finie garde son résultat affiché ; une partie coupée par la salle revient à l'attente.
+        // Une partie finie garde son résultat affiché (sans décompte : la salle a pu la couper pendant la révélation) ;
+        // une partie coupée par la salle revient à l'attente.
+        this.state.phaseEndsAt = 0;
         if (this.state.phase !== "over" && this.state.phase !== "unsupported") {
             this.state.phase = "waiting";
-            this.state.phaseEndsAt = 0;
             this.state.grid = [];
             this.state.bonusCell = -1;
         }
@@ -184,6 +185,7 @@ export class GridRushGame implements MatchHost {
     public schedule(ms: number, next: () => void): void {
         this.cancelPhaseTimer?.();
         this.state.phaseEndsAt = this.game.now() + ms;
+        this.state.phaseMs = ms;
         this.cancelPhaseTimer = this.game.after(ms, next);
     }
 
@@ -233,10 +235,11 @@ export class GridRushGame implements MatchHost {
     /**
      * Après un redémarrage du process, au mieux : les joueurs de la partie encore dans la salle (on ne connaît pas
      * le compte des autres), et les mots de leur vue (la manche en cours ; ceux des manches d'avant sont perdus).
-     * Une partie reprise déjà finie a pu être enregistrée avant le redémarrage : elle ne l'est pas une seconde fois.
+     * Une partie classique reprise déjà finie a pu être enregistrée avant le redémarrage : elle ne l'est pas une seconde fois.
+     * Une partie infinie en phase over n'est enregistrée qu'à la fin de sa révélation (game.end) : elle l'est.
      */
     private resumedTally(mode: GameMode): GameTally | null {
-        if (mode === "ranked" || this.state.phase === "over") return null;
+        if (mode === "ranked" || (this.state.phase === "over" && mode !== "infinite")) return null;
         const tally = new GameTally(this.game.language);
         const sids = new Set([...this.state.alive, ...this.state.out.map((out) => out.sid), ...Object.keys(this.state.wordCounts)]);
         for (const sid of sids) {

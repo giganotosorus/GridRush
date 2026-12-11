@@ -2,16 +2,20 @@ import { BONUS_POINTS, MIN_WORD_LENGTH } from "../../../src/shared/protocol.ts";
 import { Scoring } from "../../../src/game/Scoring.ts";
 import { CONFIG } from "../../../src/config.ts";
 import type { GameMode } from "../../../src/shared/options.ts";
-import type { RankedLadder, UnsupportedReason } from "../../../src/shared/protocol.ts";
+import type { DuelRatings, RankedLadder, UnsupportedReason } from "../../../src/shared/protocol.ts";
 import type { I18n } from "../I18n.ts";
 import { h } from "../util/dom.ts";
 import { Component } from "./Component.ts";
+import { DuelIntroView } from "./DuelIntroView.ts";
 import { LadderView } from "./LadderView.ts";
 
 /** Lignes du barème affichées dans les règles : de 3 lettres à « 8 lettres et + ». */
 const RULE_LENGTHS = [3, 4, 5, 6, 7, 8];
 
-/** Panneau par-dessus la grille : attente (avec les règles), recherche d'adversaire ranked, langue non jouable, compte à rebours. */
+/**
+ * Panneau par-dessus la grille : attente (avec les règles), recherche d'adversaire ranked, adversaire trouvé,
+ * langue non jouable, compte à rebours.
+ */
 export class MessageView extends Component<HTMLDivElement> {
     private readonly i18n: I18n;
     private readonly title = h("h2", { class: "message-title" });
@@ -19,6 +23,7 @@ export class MessageView extends Component<HTMLDivElement> {
     private readonly big = h("div", { class: "message-big" });
     private readonly rules: HTMLElement;
     private readonly ladder: LadderView;
+    private readonly versus: DuelIntroView;
     /** Règles propres à chaque mode, montrées selon le mode choisi. */
     private readonly classicRules: HTMLElement[] = [];
     private readonly infiniteRules: HTMLElement[] = [];
@@ -29,7 +34,8 @@ export class MessageView extends Component<HTMLDivElement> {
         this.i18n = i18n;
         this.rules = this.buildRules();
         this.ladder = new LadderView(i18n);
-        this.el.append(this.title, this.big, this.text, this.ladder.el, this.rules);
+        this.versus = new DuelIntroView(i18n);
+        this.el.append(this.title, this.versus.el, this.big, this.text, this.ladder.el, this.rules);
     }
 
     public waiting(mode: GameMode = "classic"): void {
@@ -48,6 +54,14 @@ export class MessageView extends Component<HTMLDivElement> {
         this.set(this.i18n.t("queueTitle"), this.i18n.t("queueText"), clock, false);
         this.el.classList.add("queueing");
         this.ladder.render(ladder, isMe);
+    }
+
+    /** Mode ranked, compte à rebours de la manche 1 : l'adversaire trouvé, face au joueur. */
+    public duelIntro(duel: DuelRatings, me: string | null, msLeft: number | null, duelWins: number): void {
+        const big = msLeft === null ? "" : String(Math.max(1, Math.ceil(msLeft / 1000)));
+        this.set(this.i18n.t("opponentFound"), this.i18n.t("duelIntroText", { n: duelWins }), big, false);
+        this.versus.render(duel, me);
+        this.versus.show(true);
     }
 
     private showRules(mode: GameMode): void {
@@ -76,6 +90,7 @@ export class MessageView extends Component<HTMLDivElement> {
         this.rules.hidden = !rules;
         this.el.classList.remove("queueing");
         this.ladder.show(false);
+        this.versus.show(false);
     }
 
     private buildRules(): HTMLElement {
