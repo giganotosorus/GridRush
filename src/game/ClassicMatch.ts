@@ -59,7 +59,7 @@ export class ClassicMatch extends Match {
     private startCountdown(): void {
         const tournament = this.tournament!;
         const number = tournament.nextRound();
-        this.nextGrid = new GridGenerator(this.host.stats).generate();
+        this.nextGrid = new GridGenerator(this.host.stats, this.host.random).generate();
         this.round = null;
 
         const state = this.state;
@@ -80,7 +80,7 @@ export class ClassicMatch extends Match {
 
     private startPlaying(): void {
         const tournament = this.tournament!;
-        const grid = this.nextGrid ?? new GridGenerator(this.host.stats).generate();
+        const grid = this.nextGrid ?? new GridGenerator(this.host.stats, this.host.random).generate();
         this.nextGrid = null;
         this.round = new Round(tournament.round, grid, this.game.language, tournament.alive);
 

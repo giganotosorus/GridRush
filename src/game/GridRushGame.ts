@@ -6,7 +6,10 @@ import { modeOf, type GameMode } from "../shared/options.ts";
 import { WORD_EVENT, type GridRushState, type GridRushView, type Phase, type SubmitData, type UnsupportedReason, type WordResult } from "../shared/protocol.ts";
 import { ClassicMatch } from "./ClassicMatch.ts";
 import { InfiniteMatch } from "./InfiniteMatch.ts";
+import { Random } from "../util/Random.ts";
 import { emptyState, type Game, type Match, type MatchHost } from "./Match.ts";
+import { RankedMatch } from "./ranked/RankedMatch.ts";
+import { RankedQueue } from "./ranked/RankedQueue.ts";
 
 export type { Game } from "./Match.ts";
 
@@ -17,7 +20,7 @@ const END_RETRY_CODES: ReadonlySet<string> = new Set(["GAME_SERVER_DOWN", "RATE_
 
 /**
  * Une salle qui joue à GridRush : écoute la salle, choisit le mode (option « Mode » de l'hôte),
- * et confie chaque partie à un Match (ClassicMatch ou InfiniteMatch).
+ * et confie chaque partie à un Match (ClassicMatch, InfiniteMatch ou RankedMatch).
  * Corrige aussi la base de mots d'après chaque verdict du serveur, dans les deux modes.
  *
  * Le jeu vit dans le Match ; game.state n'en est que le reflet public, et game.view(sid) le reflet privé de chaque joueur.
@@ -25,15 +28,19 @@ const END_RETRY_CODES: ReadonlySet<string> = new Set(["GAME_SERVER_DOWN", "RATE_
 export class GridRushGame implements MatchHost {
     public readonly game: Game;
     public readonly dictionaries: Dictionaries;
+    public readonly random = new Random();
     private readonly letters: LetterStatsProvider;
+    /** File d'attente ranked, partagée par toutes les salles du process. */
+    private readonly rankedQueue: RankedQueue;
     private letterStats: LetterStats | null = null;
     private match: Match | null = null;
     private cancelPhaseTimer: (() => void) | null = null;
 
-    constructor(game: Game, letters: LetterStatsProvider, dictionaries: Dictionaries) {
+    constructor(game: Game, letters: LetterStatsProvider, dictionaries: Dictionaries, rankedQueue = new RankedQueue()) {
         this.game = game;
         this.letters = letters;
         this.dictionaries = dictionaries;
+        this.rankedQueue = rankedQueue;
 
         // Un état repris en cours de partie est gardé : onStart le reprendra. Sinon, état neuf.
         const kept = game.resumed && game.started && game.state.match === game.match && ACTIVE_PHASES.has(game.state.phase);
@@ -48,7 +55,10 @@ export class GridRushGame implements MatchHost {
         game.on("submit", (submit) => this.onSubmit(submit));
         game.on("input", ({ player, name, data }) => this.match?.input(player, name, data));
         game.on("options", () => void this.checkPlayable());
-        game.on("close", ({ reason }) => this.log(`fermée (${reason})`));
+        game.on("close", ({ reason }) => {
+            this.match?.dispose();
+            this.log(`fermée (${reason})`);
+        });
 
         this.log(`ouverte en ${game.language}, mode ${this.mode}${game.resumed ? " (reprise)" : ""}`);
         void this.checkPlayable();
@@ -99,7 +109,8 @@ export class GridRushGame implements MatchHost {
             return;
         }
         this.letterStats = stats;
-        this.match = dictionary ? new InfiniteMatch(this, dictionary) : new ClassicMatch(this);
+        if (mode === "ranked") this.match = new RankedMatch(this, this.rankedQueue);
+        else this.match = dictionary ? new InfiniteMatch(this, dictionary) : new ClassicMatch(this);
 
         if (resuming) {
             this.match.resume();
@@ -115,11 +126,13 @@ export class GridRushGame implements MatchHost {
             this.end([]);
             return;
         }
-        this.log(`partie ${mode === "infinite" ? "infinie" : "classique"} lancée avec ${players.length} joueur(s)`);
+        const label = mode === "infinite" ? "infinie" : mode === "ranked" ? "ranked" : "classique";
+        this.log(`partie ${label} lancée avec ${players.length} joueur(s)`);
         this.match.begin(players.map((player) => player.sid));
     }
 
     private onStop(): void {
+        this.match?.dispose();
         this.cancelPhaseTimer = null;
         this.match = null;
         // Une partie finie garde son résultat affiché ; une partie coupée par la salle revient à l'attente.
@@ -164,14 +177,15 @@ export class GridRushGame implements MatchHost {
     }
 
     /** Termine la partie côté Word Bomb, en réessayant tant que le serveur est indisponible. */
-    public end(ranking: readonly string[], scores?: Record<string, number>): void {
+    public end(ranking: readonly string[], scores?: Record<string, number>, outcome?: "loss"): void {
         const signal = this.game.signal;
         const seated = ranking.filter((sid) => {
             const player = this.game.players.get(sid);
             return player !== undefined && !player.spectating;
         });
         const attempt = (): void => {
-            const ending = seated.length > 0 ? this.game.end(scores ? { ranking: seated, scores } : { ranking: seated }) : this.game.abort();
+            const ending =
+                seated.length > 0 ? this.game.end({ ranking: seated, ...(scores && { scores }), ...(outcome && { outcome }) }) : this.game.abort();
             ending.catch((error: unknown) => {
                 const retry = error instanceof WordBombError && END_RETRY_CODES.has(error.code);
                 if (retry && !signal.aborted) this.game.after(END_RETRY_MS, attempt);

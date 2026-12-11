@@ -8,6 +8,8 @@ import { Dictionaries } from "../src/dict/Dictionaries.ts";
 import { GridSolver } from "../src/dict/GridSolver.ts";
 import type { StoredLanguage, WordStore } from "../src/dict/WordDatabase.ts";
 import { GridRushGame, type Game } from "../src/game/GridRushGame.ts";
+import { RankedQueue, type Scheduler } from "../src/game/ranked/RankedQueue.ts";
+import { RatingStore } from "../src/game/ranked/RatingStore.ts";
 import { Grid } from "../src/grid/Grid.ts";
 import { LetterStats } from "../src/lang/LetterStats.ts";
 import type { LetterStatsProvider } from "../src/lang/LetterStatsProvider.ts";
@@ -41,6 +43,7 @@ class FakeGame {
     /** Classement de chaque fin de partie ([] pour abort), et les scores envoyés. */
     public readonly ended: string[][] = [];
     public readonly endScores: Array<Record<string, number> | undefined> = [];
+    public readonly endOutcomes: Array<string | undefined> = [];
     public readonly emitted: Array<{ name: string; data: unknown; to: string }> = [];
     private readonly views = new Map<string, GridRushView>();
     private readonly listeners = new Map<string, Array<(payload: never) => unknown>>();
@@ -85,15 +88,17 @@ class FakeGame {
         return true;
     }
 
-    async end(result: { ranking: Iterable<string>; scores?: Record<string, number> }): Promise<void> {
+    async end(result: { ranking: Iterable<string>; scores?: Record<string, number>; outcome?: string }): Promise<void> {
         this.ended.push([...result.ranking]);
         this.endScores.push(result.scores);
+        this.endOutcomes.push(result.outcome);
         await this.stop();
     }
 
     async abort(): Promise<void> {
         this.ended.push([]);
         this.endScores.push(undefined);
+        this.endOutcomes.push(undefined);
         await this.stop();
     }
 
@@ -114,8 +119,8 @@ class FakeGame {
         this.clock = target;
     }
 
-    async join(sid: string, name: string, spectating = false): Promise<void> {
-        const player = { sid, userId: sid, name, language: this.language, spectating };
+    async join(sid: string, name: string, spectating = false, userId = sid): Promise<void> {
+        const player = { sid, userId, name, language: this.language, spectating };
         this.players.set(sid, player);
         await this.fire("join", { player });
     }
@@ -195,14 +200,18 @@ class MemoryStore implements WordStore {
 interface SetupOptions {
     mode?: GameMode;
     store?: MemoryStore | null;
+    /** File ranked partagée entre plusieurs salles de test. */
+    queue?: RankedQueue;
+    language?: string;
 }
 
 function setup(players: string[], options: SetupOptions = {}): FakeGame {
     const fake = new FakeGame();
     fake.options = { mode: options.mode ?? "classic" };
+    if (options.language) fake.language = options.language;
     const stats = LetterStats.fromCounts("fr-FR", frequencies.languages["fr-FR"]!.letters, { weighted: true, source: "dictionary" })!;
     const letters = { get: async () => stats } as unknown as LetterStatsProvider;
-    new GridRushGame(fake as unknown as Game, letters, new Dictionaries(options.store ?? null));
+    new GridRushGame(fake as unknown as Game, letters, new Dictionaries(options.store ?? null), options.queue);
     for (const sid of players) void fake.join(sid, sid.toUpperCase());
     return fake;
 }
@@ -217,6 +226,44 @@ const PATHS = [
 ];
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+/** Les minuteurs des duels ranked, sur une horloge qu'on avance à la main. */
+class FakeScheduler implements Scheduler {
+    private clock = 0;
+    private timers: Array<{ at: number; fn: () => void; live: boolean }> = [];
+
+    now(): number {
+        return this.clock;
+    }
+
+    after(ms: number, fn: () => void): () => void {
+        const timer = { at: this.clock + ms, fn, live: true };
+        this.timers.push(timer);
+        return () => (timer.live = false);
+    }
+
+    advance(ms: number): void {
+        const target = this.clock + ms;
+        for (;;) {
+            const next = this.timers.filter((t) => t.live && t.at <= target).sort((a, b) => a.at - b.at)[0];
+            if (!next) break;
+            this.clock = next.at;
+            next.live = false;
+            next.fn();
+        }
+        this.clock = target;
+    }
+}
+
+/** Deux salles ranked (a dans l'une, b dans l'autre) qui partagent une file. */
+async function rankedRooms(ratings = new RatingStore(null)): Promise<{ scheduler: FakeScheduler; queue: RankedQueue; room1: FakeGame; room2: FakeGame }> {
+    const scheduler = new FakeScheduler();
+    const queue = new RankedQueue(scheduler, { ratings });
+    const room1 = setup(["a"], { mode: "ranked", queue });
+    const room2 = setup(["b"], { mode: "ranked", queue });
+    await flush();
+    return { scheduler, queue, room1, room2 };
+}
 
 test("partie complète : manches, élimination du dernier, gagnant", async () => {
     const game = setup(["a", "b", "c"]);
@@ -525,4 +572,202 @@ test("mode infini : un mot possible refusé sort de la base et des mots possible
     // La révélation correspond au solveur sur la base mise à jour.
     const solved = GridSolver.solve(new Grid(game.state.grid, game.state.bonusCell), new Dictionaries(store).list("fr-FR")!);
     assert.deepEqual(reveal.words.map((entry) => entry.word), solved);
+});
+
+test("ranked : deux salles appariées, mêmes grilles, l'adversaire apparaît partout, fin gagnée ou perdue", async () => {
+    const { scheduler, queue, room1, room2 } = await rankedRooms();
+    assert.equal(room1.state.mode, "ranked");
+
+    await room1.start();
+    assert.equal(room1.state.phase, "queue", "seul : il attend un adversaire");
+    assert.equal(queue.size, 1);
+    scheduler.advance(60_000);
+    assert.equal(room1.state.phase, "queue");
+
+    await room2.start();
+    assert.equal(queue.size, 0);
+    for (const room of [room1, room2]) {
+        assert.equal(room.state.phase, "countdown");
+        assert.equal(room.state.round, 1);
+        assert.deepEqual([...room.state.alive].sort(), ["a", "b"], "l'adversaire est en lice dans les deux salles");
+        assert.equal(room.state.names["a"], "A");
+        assert.equal(room.state.names["b"], "B");
+        assert.equal(room.state.duelWins, CONFIG.duelWins);
+        assert.equal(room.state.phaseEndsAt, room.now() + CONFIG.countdownMs);
+    }
+
+    scheduler.advance(CONFIG.countdownMs);
+    assert.equal(room1.state.phase, "playing");
+    assert.equal(room1.state.grid.length, Grid.CELLS);
+    assert.deepEqual(room1.state.grid, room2.state.grid, "même grille");
+    assert.equal(room1.state.bonusCell, room2.state.bonusCell);
+
+    // Manche 1 : b marque, son score apparaît dans la salle de a ; ses mots restent dans sa vue privée.
+    assert.equal((await room2.submit("b", PATHS[0]!)).ok, true);
+    assert.ok(room1.state.scores["b"]! > 0);
+    assert.equal(room1.state.wordCounts["b"], 1);
+    assert.equal(room2.view("b").words.length, 1);
+    assert.equal(room1.view("a").words.length, 0);
+    const foreign = await room1.submit("a", PATHS[0]!);
+    assert.equal(foreign.ok, true, "chacun marque le même mot");
+    for (const cells of PATHS.slice(1)) await room2.submit("b", cells);
+
+    scheduler.advance(CONFIG.roundMs);
+    for (const room of [room1, room2]) {
+        assert.equal(room.state.phase, "recap");
+        assert.deepEqual(room.state.recap!.players.map((p) => p.sid), ["b", "a"], "récap avec les deux joueurs et leurs scores");
+        assert.deepEqual(room.state.wins, { b: 1 });
+    }
+    const grid1 = room1.state.grid.join("");
+
+    // Manche 2 : nouvelle grille, la même dans les deux salles ; b gagne le duel.
+    scheduler.advance(CONFIG.recapMs + CONFIG.countdownMs);
+    assert.equal(room1.state.round, 2);
+    assert.deepEqual(room1.state.grid, room2.state.grid);
+    assert.notEqual(room1.state.grid.join(""), grid1);
+    await room2.submit("b", PATHS[0]!);
+    scheduler.advance(CONFIG.roundMs);
+    assert.equal(room1.state.winner, "b");
+    assert.equal(room1.state.recap!.players[0]!.score > 0, true);
+
+    scheduler.advance(CONFIG.recapMs);
+    await flush();
+    for (const room of [room1, room2]) {
+        assert.equal(room.state.phase, "over");
+        assert.equal(room.state.winner, "b");
+        assert.deepEqual(room.state.out.map((o) => o.sid), ["a"]);
+    }
+    assert.deepEqual(room2.ended, [["b"]], "salle du gagnant : il gagne");
+    assert.deepEqual(room2.endOutcomes, [undefined]);
+    assert.deepEqual(room1.ended, [["a"]], "salle du perdant : seul son joueur est classé…");
+    assert.deepEqual(room1.endOutcomes, ["loss"], "… et il a perdu");
+});
+
+test("ranked : l'adversaire qui part abandonne, l'autre gagne tout de suite", async () => {
+    const { scheduler, room1, room2 } = await rankedRooms();
+    await room1.start();
+    await room2.start();
+    scheduler.advance(CONFIG.countdownMs);
+    await room2.leave("b");
+    await flush();
+    assert.equal(room1.state.phase, "over");
+    assert.equal(room1.state.winner, "a");
+    assert.equal(room1.state.out[0]!.reason, "left");
+    assert.deepEqual(room1.ended, [["a"]]);
+    assert.deepEqual(room2.ended, [[]], "plus personne dans la salle de b : partie annulée");
+    scheduler.advance(CONFIG.roundMs);
+    assert.equal(room1.state.phase, "over", "plus de minuteur après la fin");
+});
+
+test("ranked : une salle qui arrête la partie fait gagner l'autre", async () => {
+    const { scheduler, room1, room2 } = await rankedRooms();
+    await room1.start();
+    await room2.start();
+    scheduler.advance(CONFIG.countdownMs);
+    await room1.stop();
+    await flush();
+    assert.equal(room1.state.phase, "waiting");
+    assert.deepEqual(room1.ended, [], "la salle arrêtée n'envoie pas de résultat");
+    assert.equal(room2.state.winner, "b");
+    assert.deepEqual(room2.ended, [["b"]]);
+});
+
+test("ranked : file d'attente (départ, même compte, autre langue)", async () => {
+    const scheduler = new FakeScheduler();
+    const queue = new RankedQueue(scheduler);
+
+    // Quitter la file annule la partie de la salle.
+    const lonely = setup(["a"], { mode: "ranked", queue });
+    await flush();
+    await lonely.start();
+    assert.equal(queue.size, 1);
+    await lonely.leave("a");
+    await flush();
+    assert.equal(queue.size, 0);
+    assert.deepEqual(lonely.ended, [[]]);
+    assert.equal(lonely.state.phase, "waiting");
+
+    // Le même compte dans deux salles ne s'affronte pas ; une autre langue non plus.
+    const first = setup([], { mode: "ranked", queue });
+    const second = setup([], { mode: "ranked", queue });
+    const english = setup(["e"], { mode: "ranked", queue, language: "en-US" });
+    await first.join("s1", "Sam", false, "sam");
+    await second.join("s2", "Sam", false, "sam");
+    await flush();
+    await first.start();
+    await second.start();
+    await english.start();
+    assert.equal(queue.size, 3);
+    assert.equal(second.state.phase, "queue");
+
+    // Un autre joueur français est apparié au premier arrivé.
+    const other = setup(["o"], { mode: "ranked", queue });
+    await flush();
+    await other.start();
+    assert.equal(queue.size, 2);
+    assert.deepEqual([...first.state.alive].sort(), ["o", "s1"]);
+    assert.equal(second.state.phase, "queue");
+    assert.equal(english.state.phase, "queue");
+});
+
+test("ranked : en dev, un compte peut s'affronter lui-même dans deux salles", async () => {
+    const queue = new RankedQueue(new FakeScheduler(), { sameAccount: true });
+    const first = setup([], { mode: "ranked", queue });
+    const second = setup([], { mode: "ranked", queue });
+    await first.join("s1", "Sam", false, "sam");
+    await second.join("s2", "Sam", false, "sam");
+    await flush();
+    await first.start();
+    await second.start();
+    assert.equal(queue.size, 0);
+    assert.deepEqual([...second.state.alive].sort(), ["s1", "s2"]);
+});
+
+test("ranked : élo et classement pendant la recherche, mis à jour après chaque duel", async () => {
+    const ratings = new RatingStore(null);
+    ratings.recordDuel({ userId: "top", name: "Top" }, { userId: "low", name: "Low" });
+    const { scheduler, room1, room2 } = await rankedRooms(ratings);
+
+    await room1.start();
+    const ladder = room1.state.ladder!;
+    assert.deepEqual(ladder.player, { name: "A", rating: CONFIG.ranked.initialRating, wins: 0, losses: 0, rank: null }, "pas encore classé");
+    assert.deepEqual(ladder.top.map((row) => row.name), ["Top", "Low"]);
+    assert.equal(ladder.total, 2);
+
+    // Un duel qui finit ailleurs met à jour le classement de celui qui attend.
+    ratings.recordDuel({ userId: "low", name: "Low" }, { userId: "top", name: "Top" });
+    assert.notDeepEqual(room1.state.ladder!.top, ladder.top);
+
+    // Duel : b gagne par abandon de a ; l'élo bouge, et plus de classement hors de la file.
+    await room2.start();
+    assert.equal(room1.state.ladder, null);
+    scheduler.advance(CONFIG.countdownMs);
+    await room1.leave("a");
+    await flush();
+    assert.equal(ratings.get("b")!.rating, CONFIG.ranked.initialRating + CONFIG.ranked.k / 2);
+    assert.equal(ratings.get("a")!.losses, 1);
+
+    // Nouvelle recherche de b : il est classé.
+    await flush();
+    await room2.start();
+    assert.equal(room2.state.ladder!.player.rank, 1);
+    assert.equal(room2.state.ladder!.top[0]!.player, true);
+});
+
+test("ranked : un compte contre lui-même (dev) ne change pas son élo", async () => {
+    const ratings = new RatingStore(null);
+    const scheduler = new FakeScheduler();
+    const queue = new RankedQueue(scheduler, { sameAccount: true, ratings });
+    const first = setup([], { mode: "ranked", queue });
+    const second = setup([], { mode: "ranked", queue });
+    await first.join("s1", "Sam", false, "sam");
+    await second.join("s2", "Sam", false, "sam");
+    await flush();
+    await first.start();
+    await second.start();
+    scheduler.advance(CONFIG.countdownMs);
+    await second.leave("s2");
+    await flush();
+    assert.equal(first.state.winner, "s1");
+    assert.equal(ratings.get("sam"), null);
 });

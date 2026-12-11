@@ -8,7 +8,7 @@
   },
   "scripts": {
     "start": "npm run build:client && node --env-file=.env src/main.ts",
-    "dev": "node --env-file=.env scripts/dev.ts",
+    "dev": "node scripts/dev.ts",
     "build:client": "node scripts/build-client.ts",
     "freq": "node scripts/build-frequencies.ts",
     "typecheck": "tsc -p . && tsc -p client",

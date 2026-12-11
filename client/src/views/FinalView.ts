@@ -2,8 +2,9 @@ import type { GridRushState } from "../../../src/shared/protocol.ts";
 import type { I18n } from "../I18n.ts";
 import { h } from "../util/dom.ts";
 import { Component } from "./Component.ts";
+import { HeaderView } from "./HeaderView.ts";
 
-/** Fin de partie : le gagnant puis les autres, du dernier sorti au premier. */
+/** Fin de partie : le gagnant puis les autres, du dernier sorti au premier (en duel : avec leurs manches gagnées). */
 export class FinalView extends Component<HTMLDivElement> {
     private readonly i18n: I18n;
     private readonly title = h("h2", { class: "final-title" });
@@ -18,7 +19,7 @@ export class FinalView extends Component<HTMLDivElement> {
     }
 
     public render(state: GridRushState, me: string | null): void {
-        const key = JSON.stringify([state.winner, state.out, me]);
+        const key = JSON.stringify([state.winner, state.out, state.wins, me]);
         if (key === this.rendered) return;
         this.rendered = key;
         const t = this.i18n;
@@ -26,21 +27,28 @@ export class FinalView extends Component<HTMLDivElement> {
         this.title.textContent = state.winner ? t.t("winner", { name: name(state.winner) }) : t.t("noWinner");
         this.subtitle.textContent = t.t("finalTitle");
 
+        const wins = (sid: string): HTMLElement | null => {
+            if (state.duelWins === 0) return null;
+            const n = state.wins[sid] ?? 0;
+            return HeaderView.winDots(n, state.duelWins, t.t("wins", { n }));
+        };
+
         const rows: HTMLLIElement[] = [];
-        if (state.winner) rows.push(FinalView.row(name(state.winner), t.t("champion"), state.winner === me, "first"));
+        if (state.winner) rows.push(FinalView.row(name(state.winner), t.t("champion"), state.winner === me, "first", wins(state.winner)));
         for (const out of [...state.out].reverse()) {
             const detail = out.reason === "eliminated" ? t.t("outEliminated", { n: out.round }) : t.t("outLeft", { n: out.round });
-            rows.push(FinalView.row(out.name, detail, out.sid === me, ""));
+            rows.push(FinalView.row(out.name, detail, out.sid === me, "", wins(out.sid)));
         }
         this.list.replaceChildren(...rows);
     }
 
-    private static row(name: string, detail: string, isMe: boolean, extra: string): HTMLLIElement {
+    private static row(name: string, detail: string, isMe: boolean, extra: string, wins: HTMLElement | null): HTMLLIElement {
         return h(
             "li",
             { class: ["final-row", isMe ? "me" : "", extra].filter(Boolean).join(" ") },
             h("span", { class: "name", text: name }),
             h("span", { class: "detail", text: detail }),
+            wins,
         );
     }
 }

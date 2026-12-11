@@ -1,5 +1,8 @@
 node_modules/
 client/dist/
 .env
+.env.dev
 PROMPT.md
 database.db
+data/ranked-ratings*.json
+data/ranked-ratings*.json.tmp

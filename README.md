@@ -8,14 +8,23 @@ Mode de jeu Word Bomb (application « Game mode », client dessiné) : une grill
 2. Mets la clé dans `.env` : `WORDBOMB_APP_TOKEN=wbb_...` (ou `WORDBOMB_KEY`), et le chemin de la base de mots : `WORDS_DB_PATH=...` (voir « La base de mots »).
 3. `npm install`, puis :
    - `npm start` : construit le client et lance l'application.
-   - `npm run dev` : pareil, mais le client est reconstruit et renvoyé aux salles ouvertes à chaque sauvegarde.
-4. Dans une salle Word Bomb, l'hôte choisit le mode App, puis GridRush, et l'option **Mode** : Classique (par défaut) ou Infini.
+   - `npm run dev` : pareil, mais avec `.env.dev` au lieu de `.env`, et le client est reconstruit et renvoyé aux salles ouvertes à chaque sauvegarde (voir « Développement »).
+4. Dans une salle Word Bomb, l'hôte choisit le mode App, puis GridRush, et l'option **Mode** : Classique (par défaut), Infini ou Ranked.
 
 Autres commandes : `npm test`, `npm run typecheck`, `npm run freq` (voir plus bas).
 
+### Développement
+
+`npm run dev` lit `.env.dev` (copie `.env.dev.exemple`), jamais `.env` ; `npm start` lit `.env`, jamais `.env.dev`. Les deux sont ignorés par git.
+
+- Une clé ne fait tourner qu'un process à la fois (le suivant attend avec `ALREADY_RUNNING`) : crée une deuxième application Word Bomb pour le dev, avec Game mode activé, et mets sa clé dans `.env.dev`. Le dev tourne alors en même temps que la prod, dans les salles qui choisissent l'application de dev.
+- `WORDS_DB_PATH` : chaque verdict du serveur modifie la base. Fais pointer le dev vers une copie de la base de prod.
+- `RANKED_RATINGS_PATH` : les élos du dev, par défaut `data/ranked-ratings.dev.json` (jamais le fichier de la prod).
+- `GRIDRUSH_RANKED_SAME_ACCOUNT=1` : en ranked, un compte peut s'affronter lui-même (deux salles dans deux onglets), pour tester seul (son élo ne bouge pas). Réservé au dev.
+
 ## Règles
 
-Deux modes, au choix de l'hôte dans les réglages de la salle (option « Mode », `src/shared/options.ts`) : classique et infini. Le barème et le tracé sont les mêmes.
+Trois modes, au choix de l'hôte dans les réglages de la salle (option « Mode », `src/shared/options.ts`) : classique, infini et ranked. Le barème et le tracé sont les mêmes.
 
 | Lettres | Points |
 |---|---|
@@ -47,6 +56,18 @@ Deux modes, au choix de l'hôte dans les réglages de la salle (option « Mode �
 - À la fin, tous les mots sont révélés, groupés par longueur, avec qui les a trouvés (les autres en pointillés).
 - Classement au nombre de mots, puis aux points, puis au premier arrivé à son score. Le nombre de mots est le score envoyé à Word Bomb.
 - Pas de base pour la langue de la salle (ou pas de base du tout) : « Mode infini indisponible », le classique marche toujours.
+
+### Mode ranked
+
+Un mode interne à GridRush, sans rapport avec le ranked de Word Bomb : pas de classement ni de récompense.
+
+- Un seul joueur par salle (l'option fixe Minimum to start et Maximum seats à 1). Lancer la partie le met dans une file d'attente (« Recherche d'un adversaire… », avec le temps d'attente), qui affiche son élo, son rang, ses victoires et défaites, et le top 10 du classement (lui en dessous s'il n'y est pas). Le classement se met à jour pendant l'attente quand un duel finit ailleurs.
+- La file est en mémoire, partagée par toutes les salles du process : un joueur est apparié au premier qui attend dans la même langue de salle, avec un autre compte que le sien.
+- Puis c'est le duel classique (premier à `CONFIG.duelWins` manches gagnées), joué par un `RankedDuel` qui couvre les deux salles : mêmes grilles pour les deux, tirées d'une seed (dans le journal, `[ranked <seed>]`), mêmes minuteurs. L'adversaire apparaît dans chaque salle comme s'il y était : scores en direct, récaps avec les mots et scores de chacun, classement final avec les manches gagnées.
+- Quitter la salle, passer spectateur ou arrêter la partie, c'est abandonner : l'autre gagne tout de suite. Quitter la file annule la partie de la salle.
+- Fin : dans la salle du gagnant, il gagne ; dans celle du perdant, son joueur est classé avec `outcome: "loss"` (personne ne gagne dans sa salle). Un vieux serveur de jeu ignore `outcome` et l'afficherait gagnant.
+- Élo par compte Word Bomb : 1000 au départ, K = 32 (`CONFIG.ranked`). Il bouge à la fin de chaque duel qui a un gagnant ; un abandon compte comme une défaite. Est classé qui a fini au moins un duel ; à élo égal, même rang. Les élos sont dans un fichier JSON (`RANKED_RATINGS_PATH`, par défaut `data/ranked-ratings.json`, ignoré par git), réécrit après chaque duel. Un fichier illisible au démarrage n'est jamais écrasé : les élos ne sont alors plus enregistrés.
+- Un redémarrage du process perd les duels en cours (parties annulées) ; un joueur qui attendait reprend sa place dans la file.
 
 ## La base de mots
 
@@ -97,6 +118,7 @@ src/
   game/Match.ts            une partie (classe de base) et ce que la salle lui fournit
   game/ClassicMatch.ts     mode classique : manches, récaps, éliminations, duel
   game/InfiniteMatch.ts    mode infini : une grille, abandons, révélation
+  game/ranked/             mode ranked : file d'attente commune (RankedQueue), duel entre deux salles (RankedDuel), côté salle (RankedMatch), élo (Elo, RatingStore)
   game/Tournament.ts       joueurs en lice, sortis, classement final
   game/Round.ts            une manche : jugement des mots, classement
   game/PlayerRound.ts      les mots d'un joueur dans une manche

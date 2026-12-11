@@ -4,6 +4,8 @@ import { CONFIG } from "./config.ts";
 import { Dictionaries } from "./dict/Dictionaries.ts";
 import { WordDatabase } from "./dict/WordDatabase.ts";
 import { GridRushGame } from "./game/GridRushGame.ts";
+import { RankedQueue, systemScheduler } from "./game/ranked/RankedQueue.ts";
+import { RatingStore } from "./game/ranked/RatingStore.ts";
 import { LetterStatsProvider } from "./lang/LetterStatsProvider.ts";
 import { MODE_OPTIONS } from "./shared/options.ts";
 import type { GridRushState, GridRushView } from "./shared/protocol.ts";
@@ -22,6 +24,11 @@ export class GridRushApp {
     private readonly letters: LetterStatsProvider;
     private readonly database: WordDatabase | null;
     private readonly dictionaries: Dictionaries;
+    /** Une file ranked pour toutes les salles : c'est elle qui apparie des joueurs de salles différentes. */
+    private readonly rankedQueue = new RankedQueue(systemScheduler, {
+        sameAccount: process.env.GRIDRUSH_RANKED_SAME_ACCOUNT === "1",
+        ratings: new RatingStore(path.resolve(GridRushApp.ROOT, process.env.RANKED_RATINGS_PATH?.trim() || "data/ranked-ratings.json")),
+    });
 
     private constructor(bot: WordBomb) {
         this.bot = bot;
@@ -66,6 +73,7 @@ export class GridRushApp {
     private listen(options: AppOptions): void {
         const bot = this.bot;
         console.log(`[GridRush] connecté en tant que ${bot.me.name}`);
+        if (process.env.GRIDRUSH_RANKED_SAME_ACCOUNT === "1") console.warn("[GridRush] ranked : un compte peut s'affronter lui-même (GRIDRUSH_RANKED_SAME_ACCOUNT=1, réservé au dev).");
         if (!bot.capabilities.mode) {
             console.warn("[GridRush] Game mode est désactivé : active-le dans l'onglet Applications de wordbomb.io/bots.");
         }
@@ -79,7 +87,7 @@ export class GridRushApp {
         bot.mode<GridRushState, GridRushView, typeof MODE_OPTIONS>(
             { client: GridRushApp.CLIENT_DIR, watch: options.watchClient, syncMs: CONFIG.syncMs, options: MODE_OPTIONS },
             (game) => {
-                new GridRushGame(game, this.letters, this.dictionaries);
+                new GridRushGame(game, this.letters, this.dictionaries, this.rankedQueue);
             },
         );
     }

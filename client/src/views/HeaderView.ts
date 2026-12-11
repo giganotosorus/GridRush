@@ -39,7 +39,9 @@ export class HeaderView extends Component<HTMLElement> {
         const active = state.phase === "countdown" || state.phase === "playing" || state.phase === "recap";
         const infinite = state.mode === "infinite";
         if (state.round === 0 || state.phase === "waiting" || state.phase === "unsupported") this.round.textContent = "";
-        else this.round.textContent = infinite ? this.i18n.t("infinite") : this.i18n.round(state.round);
+        else if (infinite) this.round.textContent = this.i18n.t("infinite");
+        else if (state.mode === "ranked") this.round.textContent = `${this.i18n.t("ranked")} · ${this.i18n.round(state.round)}`;
+        else this.round.textContent = this.i18n.round(state.round);
         this.el.classList.toggle("untimed", infinite);
         if (state.phaseEndsAt !== this.phaseEndsAt) {
             this.phaseEndsAt = state.phaseEndsAt;

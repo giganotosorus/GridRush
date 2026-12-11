@@ -2,37 +2,58 @@ import { BONUS_POINTS, MIN_WORD_LENGTH } from "../../../src/shared/protocol.ts";
 import { Scoring } from "../../../src/game/Scoring.ts";
 import { CONFIG } from "../../../src/config.ts";
 import type { GameMode } from "../../../src/shared/options.ts";
-import type { UnsupportedReason } from "../../../src/shared/protocol.ts";
+import type { RankedLadder, UnsupportedReason } from "../../../src/shared/protocol.ts";
 import type { I18n } from "../I18n.ts";
 import { h } from "../util/dom.ts";
 import { Component } from "./Component.ts";
+import { LadderView } from "./LadderView.ts";
 
 /** Lignes du barème affichées dans les règles : de 3 lettres à « 8 lettres et + ». */
 const RULE_LENGTHS = [3, 4, 5, 6, 7, 8];
 
-/** Panneau par-dessus la grille : attente (avec les règles), langue non jouable, compte à rebours. */
+/** Panneau par-dessus la grille : attente (avec les règles), recherche d'adversaire ranked, langue non jouable, compte à rebours. */
 export class MessageView extends Component<HTMLDivElement> {
     private readonly i18n: I18n;
     private readonly title = h("h2", { class: "message-title" });
     private readonly text = h("p", { class: "message-text" });
     private readonly big = h("div", { class: "message-big" });
     private readonly rules: HTMLElement;
+    private readonly ladder: LadderView;
     /** Règles propres à chaque mode, montrées selon le mode choisi. */
     private readonly classicRules: HTMLElement[] = [];
     private readonly infiniteRules: HTMLElement[] = [];
+    private readonly rankedRules: HTMLElement[] = [];
 
     constructor(i18n: I18n) {
         super(h("div", { class: "panel message" }));
         this.i18n = i18n;
         this.rules = this.buildRules();
-        this.el.append(this.title, this.big, this.text, this.rules);
+        this.ladder = new LadderView(i18n);
+        this.el.append(this.title, this.big, this.text, this.ladder.el, this.rules);
     }
 
     public waiting(mode: GameMode = "classic"): void {
-        const infinite = mode === "infinite";
-        this.set(this.i18n.t("waitingTitle"), this.i18n.t(infinite ? "waitingInfiniteText" : "waitingText"), "", true);
-        for (const rule of this.classicRules) rule.hidden = infinite;
-        for (const rule of this.infiniteRules) rule.hidden = !infinite;
+        const text = mode === "infinite" ? "waitingInfiniteText" : mode === "ranked" ? "waitingRankedText" : "waitingText";
+        this.set(this.i18n.t("waitingTitle"), this.i18n.t(text), "", true);
+        this.showRules(mode);
+    }
+
+    /**
+     * Mode ranked : le joueur attend un adversaire d'une autre salle depuis `elapsedMs`,
+     * avec son élo et le classement. `isMe` : celui qui regarde est ce joueur.
+     */
+    public queue(elapsedMs: number, ladder: RankedLadder | null, isMe: boolean): void {
+        const seconds = Math.max(0, Math.floor(elapsedMs / 1000));
+        const clock = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+        this.set(this.i18n.t("queueTitle"), this.i18n.t("queueText"), clock, false);
+        this.el.classList.add("queueing");
+        this.ladder.render(ladder, isMe);
+    }
+
+    private showRules(mode: GameMode): void {
+        for (const rule of this.classicRules) rule.hidden = mode !== "classic";
+        for (const rule of this.infiniteRules) rule.hidden = mode !== "infinite";
+        for (const rule of this.rankedRules) rule.hidden = mode !== "ranked";
     }
 
     public unsupported(reason: UnsupportedReason | null): void {
@@ -53,6 +74,8 @@ export class MessageView extends Component<HTMLDivElement> {
         this.big.textContent = big;
         this.big.hidden = big === "";
         this.rules.hidden = !rules;
+        this.el.classList.remove("queueing");
+        this.ladder.show(false);
     }
 
     private buildRules(): HTMLElement {
@@ -66,6 +89,7 @@ export class MessageView extends Component<HTMLDivElement> {
             h("p", { class: "rules-note", text: t.t("rulesDuel", { n: CONFIG.duelWins }) }),
         );
         this.infiniteRules.push(h("p", { class: "rules-elim", text: t.t("rulesInfinite") }));
+        this.rankedRules.push(h("p", { class: "rules-elim", text: t.t("rulesRanked", { n: CONFIG.duelWins }) }));
         return h(
             "div",
             { class: "rules" },
@@ -75,6 +99,7 @@ export class MessageView extends Component<HTMLDivElement> {
             h("p", { class: "rules-note", text: t.t("rulesQu") }),
             ...this.classicRules,
             ...this.infiniteRules,
+            ...this.rankedRules,
         );
     }
 }

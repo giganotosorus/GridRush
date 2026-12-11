@@ -85,7 +85,7 @@ export class InfiniteMatch extends Match {
 
     /** Tire une grille qui a assez de mots possibles dans la base. */
     private prepareGrid(): void {
-        const generator = new GridGenerator(this.host.stats);
+        const generator = new GridGenerator(this.host.stats, this.host.random);
         let grid = generator.generate();
         let words = GridSolver.solve(grid, this.dictionary);
         for (let attempt = 1; attempt < CONFIG.infinite.maxGridAttempts && words.length < CONFIG.infinite.minWords; attempt++) {

@@ -15,6 +15,18 @@ const FR = {
     infinite: "Infini",
     waitingInfiniteText: "Mode infini : une seule grille, sans limite de temps. Trouve tous les mots possibles !",
     rulesInfinite: "La partie s'arrête dès qu'un joueur a placé tous les mots, ou quand tout le monde a abandonné : tous les mots sont alors révélés. Classement au nombre de mots, puis aux points.",
+    ranked: "Ranked",
+    waitingRankedText: "Mode ranked : tu affrontes un joueur d'une autre salle qui parle ta langue, sur les mêmes grilles.",
+    rulesRanked: "Chaque manche se gagne au score, le premier à {n} manches gagnées l'emporte. Partir ou passer spectateur, c'est abandonner.",
+    queueTitle: "Recherche d'un adversaire…",
+    queueText: "Le duel commence dès qu'un joueur lance une partie ranked dans ta langue.",
+    myRating: "Ton élo",
+    unranked: "pas encore classé",
+    rankOf: "{rank}e sur {total}",
+    rankFirst: "1er sur {total}",
+    record: "{w} V · {l} D",
+    ladderTitle: "Classement ranked",
+    ladderEmpty: "Personne n'est encore classé : gagne le premier duel !",
     unsupportedDictionaryTitle: "Mode infini indisponible",
     unsupportedDictionaryText: "Pas de liste de mots pour cette langue : choisis le mode Classique ou une autre langue.",
     giveUp: "Abandonner",
@@ -84,6 +96,18 @@ const EN: Dictionary = {
     infinite: "Infinite",
     waitingInfiniteText: "Infinite mode: a single grid, no time limit. Find every possible word!",
     rulesInfinite: "The game ends as soon as a player has found every word, or when everyone has given up: all the words are then revealed. Ranked by number of words, then points.",
+    ranked: "Ranked",
+    waitingRankedText: "Ranked mode: you face a player from another room who plays in your language, on the same grids.",
+    rulesRanked: "The best score wins each round, first to {n} rounds wins. Leaving or spectating means giving up.",
+    queueTitle: "Looking for an opponent…",
+    queueText: "The duel starts as soon as a player starts a ranked game in your language.",
+    myRating: "Your Elo",
+    unranked: "not ranked yet",
+    rankOf: "#{rank} of {total}",
+    rankFirst: "#1 of {total}",
+    record: "{w} W · {l} L",
+    ladderTitle: "Ranked leaderboard",
+    ladderEmpty: "Nobody is ranked yet: win the first duel!",
     unsupportedDictionaryTitle: "Infinite mode unavailable",
     unsupportedDictionaryText: "No word list for this language: pick Classic mode or another language.",
     giveUp: "Give up",
@@ -153,6 +177,11 @@ export class I18n {
     /** « 1 pt », « 6 pts ». */
     public points(n: number): string {
         return this.t(Math.abs(n) === 1 ? "pt" : "pts", { n });
+    }
+
+    /** « 1er sur 12 », « 3e sur 12 ». */
+    public rank(rank: number, total: number): string {
+        return rank === 1 ? this.t("rankFirst", { total }) : this.t("rankOf", { rank, total });
     }
 
     public round(round: number): string {

@@ -11,6 +11,15 @@ export const CONFIG = {
     /** Fréquence d'envoi de l'état aux joueurs (bot.mode syncMs). */
     syncMs: 100,
 
+    ranked: {
+        /** Élo d'un joueur qui n'a jamais joué en ranked. */
+        initialRating: 1000,
+        /** Facteur K de l'élo : points en jeu dans un duel entre deux joueurs de même élo (la moitié change de camp). */
+        k: 32,
+        /** Lignes du classement affiché pendant la recherche d'adversaire. */
+        ladderSize: 10,
+    },
+
     infinite: {
         /** Une grille du mode infini doit avoir au moins ce nombre de mots possibles dans la base… */
         minWords: 1,

@@ -3,27 +3,39 @@ import type { Dictionaries } from "../dict/Dictionaries.ts";
 import type { LetterStats } from "../lang/LetterStats.ts";
 import type { MODE_OPTIONS, GameMode } from "../shared/options.ts";
 import type { GridRushState, GridRushView, Phase, WordResult } from "../shared/protocol.ts";
+import type { Random } from "../util/Random.ts";
 import type { Submission } from "./Round.ts";
 
 export type Game = HostedGame<GridRushState, GridRushView, typeof MODE_OPTIONS>;
 
+/**
+ * Ce qu'une partie lit et écrit de la salle : l'état public, les joueurs présents, leurs vues privées, l'horloge.
+ * Une vraie salle (Game) en est un ; un duel ranked en fournit un qui couvre deux salles (RankedDuel).
+ */
+export type MatchGame = Pick<Game, "state" | "players" | "language" | "view" | "now">;
+
 /** Ce que la salle (GridRushGame) fournit à une partie. */
 export interface MatchHost {
-    readonly game: Game;
+    readonly game: MatchGame;
     readonly stats: LetterStats;
     readonly dictionaries: Dictionaries;
+    /** Hasard des grilles (une seed en ranked, pour que les deux salles aient les mêmes). */
+    readonly random: Random;
     /** Programme la fin de la phase en cours et la publie (state.phaseEndsAt) pour les comptes à rebours. */
     schedule(ms: number, next: () => void): void;
     /** Annule la fin de phase programmée. */
     cancelSchedule(): void;
-    /** Termine la partie côté Word Bomb (classement du meilleur au moins bon ; vide : sans résultat). */
-    end(ranking: readonly string[], scores?: Record<string, number>): void;
+    /**
+     * Termine la partie côté Word Bomb (classement du meilleur au moins bon ; vide : sans résultat).
+     * outcome "loss" : personne ne gagne dans cette salle (ranked : le joueur de la salle a perdu contre l'autre).
+     */
+    end(ranking: readonly string[], scores?: Record<string, number>, outcome?: "loss"): void;
     nameOf(sid: string): string;
     log(message: string): void;
 }
 
 /** État public neuf, pour une phase et un mode donnés. */
-export function emptyState(game: Game, phase: Phase, mode: GameMode): GridRushState {
+export function emptyState(game: Pick<Game, "match" | "language">, phase: Phase, mode: GameMode): GridRushState {
     return {
         match: game.match,
         mode,
@@ -45,6 +57,7 @@ export function emptyState(game: Game, phase: Phase, mode: GameMode): GridRushSt
         startedAt: 0,
         recap: null,
         reveal: null,
+        ladder: null,
         winner: null,
     };
 }
@@ -60,7 +73,7 @@ export abstract class Match {
         this.host = host;
     }
 
-    protected get game(): Game {
+    protected get game(): MatchGame {
         return this.host.game;
     }
 
@@ -82,6 +95,9 @@ export abstract class Match {
 
     /** Un input envoyé par un client avec wb.send. Ignoré par défaut. */
     public input(_player: HostedPlayer, _name: string, _data: unknown): void {}
+
+    /** La salle arrête ou ferme la partie (game.stop, close) : rien par défaut, le ranked prévient l'adversaire. */
+    public dispose(): void {}
 
     /** Les mots placés par un joueur, dans sa vue privée. */
     protected setView(sid: string, words: GridRushView["words"]): void {

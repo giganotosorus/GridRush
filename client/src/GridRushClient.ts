@@ -203,6 +203,9 @@ export class GridRushClient {
                 this.message.waiting(state.mode);
                 this.showPanel("message");
                 break;
+            case "queue":
+                this.showPanel("message");
+                break;
             case "unsupported":
                 this.message.unsupported(state.unsupported);
                 this.showPanel("message");
@@ -237,6 +240,7 @@ export class GridRushClient {
         const now = this.wb.now();
         this.header.tick(state, now);
         this.director.onTick(state, now);
+        if (state.phase === "queue") this.message.queue(now - state.startedAt, state.ladder, this.isPlaying(state));
         if (state.phase === "countdown") this.message.countdown(state.round, state.phaseEndsAt > 0 ? state.phaseEndsAt - now : null);
         if (state.phase === "recap") this.recap.tick(state, now);
     }

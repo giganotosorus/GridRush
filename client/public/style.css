@@ -250,6 +250,26 @@ html, body {
 .rules-bonus { margin: 10px 0 0; color: var(--gold); font-weight: 700; }
 .rules-elim, .rules-note { margin: 6px 0 0; color: var(--muted); font-size: 0.9rem; }
 
+.message.queueing { justify-content: flex-start; }
+.message.queueing .message-big { font-size: 2.2rem; animation: none; }
+.ladder { width: 100%; max-width: 24em; margin-top: 8px; text-align: left; }
+.ladder h3 { margin: 14px 0 6px; font-size: 1rem; }
+.ladder-me { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 2px 12px; padding: 10px 14px; border-radius: var(--radius); background: var(--bg); border: 1px solid var(--accent); }
+.ladder-me-label { color: var(--muted); font-weight: 700; }
+.ladder-me-rating { grid-row: span 2; font-size: 2rem; font-weight: 900; color: var(--accent); }
+.ladder-me-rank { font-weight: 700; }
+.ladder-me-record { grid-column: 1 / -1; color: var(--muted); font-size: 0.85rem; }
+.ladder-list { list-style: none; margin: 0; padding: 0; }
+.ladder-row { display: grid; grid-template-columns: 2em 1fr auto 3.5em; gap: 8px; padding: 3px 4px; border-bottom: 1px dashed var(--line); }
+.ladder-row .rank { color: var(--muted); }
+.ladder-row .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ladder-row .record { color: var(--muted); font-size: 0.85rem; }
+.ladder-row .rating { text-align: right; font-weight: 700; }
+.ladder-row.player { background: rgba(91, 140, 255, 0.15); border-radius: 6px; }
+.ladder-row.player .name { font-weight: 700; }
+.ladder-gap { text-align: center; color: var(--muted); }
+.ladder-empty { margin: 0; color: var(--muted); font-size: 0.9rem; }
+
 .recap-title, .final-title { margin: 0 0 4px; text-align: center; }
 .recap-note { margin: 0 0 8px; text-align: center; color: var(--gold); font-weight: 600; }
 .recap-footer { margin: 12px 0 0; text-align: center; color: var(--muted); font-weight: 600; }
@@ -273,6 +293,7 @@ html, body {
 .final-row .detail { margin-left: 8px; color: var(--muted); font-size: 0.9rem; }
 .final-row.first .name { color: var(--gold); }
 .final-row.me .name { text-decoration: underline; text-underline-offset: 3px; }
+.final-row .wins { margin-left: 8px; color: var(--gold); letter-spacing: 2px; }
 
 /* Révélation du mode infini */
 .reveal-ranking { margin: 8px auto 0; padding-left: 1.6em; max-width: 30em; }

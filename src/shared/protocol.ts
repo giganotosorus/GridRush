@@ -8,6 +8,7 @@ import type { GameMode } from "./options.ts";
 /**
  * Phases d'une partie :
  * - waiting     : pas de partie en cours (lobby de la salle).
+ * - queue       : mode ranked, le joueur attend un adversaire d'une autre salle.
  * - countdown   : compte à rebours avant une manche, la grille est cachée.
  * - playing     : manche en cours.
  * - recap       : récap de la manche qui vient de finir, avant la suivante.
@@ -15,8 +16,10 @@ import type { GameMode } from "./options.ts";
  * - unsupported : la langue de la salle n'est pas jouable (voir UnsupportedReason).
  *
  * En mode infini, une seule « manche » : countdown → playing (sans limite de temps) → over.
+ * En mode ranked : queue → puis comme un duel classique. L'adversaire, dans une autre salle, apparaît dans
+ * alive, names, scores, wins, recap et out comme s'il était là.
  */
-export type Phase = "waiting" | "countdown" | "playing" | "recap" | "over" | "unsupported";
+export type Phase = "waiting" | "queue" | "countdown" | "playing" | "recap" | "over" | "unsupported";
 
 /**
  * Pourquoi la salle n'est pas jouable :
@@ -89,6 +92,28 @@ export interface Reveal {
     players: RevealPlayer[];
 }
 
+/** Mode ranked : une ligne du classement. */
+export interface LadderEntry {
+    /** Rang (à élo égal, même rang). */
+    rank: number;
+    name: string;
+    rating: number;
+    wins: number;
+    losses: number;
+    /** C'est le joueur de la salle. */
+    player: boolean;
+}
+
+/** Mode ranked : le classement montré pendant la recherche d'adversaire. */
+export interface RankedLadder {
+    /** Les premiers du classement. */
+    top: LadderEntry[];
+    /** Le joueur de la salle : rank null tant qu'il n'a fini aucun duel. */
+    player: Omit<LadderEntry, "rank" | "player"> & { rank: number | null };
+    /** Joueurs classés (au moins un duel fini). */
+    total: number;
+}
+
 /** État public, vu par tous les joueurs et spectateurs de la salle. */
 export interface GridRushState {
     /** Compteur de parties de la salle (game.match) auquel cet état appartient. */
@@ -122,10 +147,15 @@ export interface GridRushState {
     wordCounts: Record<string, number>;
     /** Mode infini : nombre de mots possibles sur la grille (bouge quand la base apprend un mot ou en perd un). 0 sinon. */
     total: number;
-    /** Mode infini : début de la phase playing sur l'horloge partagée, pour le chrono. 0 sinon. */
+    /**
+     * Sur l'horloge partagée, pour le chrono : mode infini, début de la phase playing ;
+     * mode ranked, début de la recherche d'un adversaire (phase queue). 0 sinon.
+     */
     startedAt: number;
     /** Mode infini : la révélation de fin (phase over). null sinon. */
     reveal: Reveal | null;
+    /** Mode ranked, phase queue : le classement et l'élo du joueur de la salle. null sinon. */
+    ladder: RankedLadder | null;
     /** Récap de la dernière manche jouée (phases recap et over). */
     recap: RoundRecap | null;
     winner: string | null;
