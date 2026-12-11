@@ -1,5 +1,6 @@
 import { RankedDuel, type RankedSeat } from "./RankedDuel.ts";
 import { RatingStore } from "./RatingStore.ts";
+import type { PlayerStats } from "../../stats/PlayerStats.ts";
 
 /**
  * Les minuteurs d'un duel ranked. Un duel couvre deux salles : il ne peut pas vivre sur les minuteurs
@@ -30,6 +31,8 @@ export interface RankedQueueOptions {
     sameAccount?: boolean;
     /** Les élos ; par défaut en mémoire seulement. */
     ratings?: RatingStore;
+    /** Statistiques des joueurs ; par défaut pas enregistrées. */
+    playerStats?: PlayerStats | null;
 }
 
 /**
@@ -41,12 +44,14 @@ export class RankedQueue {
     private readonly scheduler: Scheduler;
     private readonly sameAccount: boolean;
     public readonly ratings: RatingStore;
+    private readonly playerStats: PlayerStats | null;
     private readonly waiting: RankedSeat[] = [];
 
     constructor(scheduler: Scheduler = systemScheduler, options: RankedQueueOptions = {}) {
         this.scheduler = scheduler;
         this.sameAccount = options.sameAccount ?? false;
         this.ratings = options.ratings ?? new RatingStore(null);
+        this.playerStats = options.playerStats ?? null;
     }
 
     /** Joueurs qui attendent un adversaire. */
@@ -67,7 +72,7 @@ export class RankedQueue {
         );
         if (index >= 0) {
             const [opponent] = this.waiting.splice(index, 1);
-            new RankedDuel([opponent!, seat], this.scheduler, this.ratings).start();
+            new RankedDuel([opponent!, seat], this.scheduler, this.ratings, { playerStats: this.playerStats }).start();
             return () => {};
         }
         this.waiting.push(seat);

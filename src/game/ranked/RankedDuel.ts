@@ -8,6 +8,8 @@ import { emptyState, type MatchGame, type MatchHost } from "../Match.ts";
 import type { Submission } from "../Round.ts";
 import type { Scheduler } from "./RankedQueue.ts";
 import type { RatingStore } from "./RatingStore.ts";
+import { GameTally } from "../../stats/GameTally.ts";
+import type { PlayerStats } from "../../stats/PlayerStats.ts";
 
 /** Un des deux joueurs d'un duel ranked, vu depuis sa salle (RankedMatch). */
 export interface RankedSeat {
@@ -30,6 +32,13 @@ export interface RankedSeat {
     finish(ranking: readonly string[], winner: string | null): void;
 }
 
+export interface RankedDuelOptions {
+    /** Seed des grilles et des tirages au sort ; au hasard par défaut. */
+    seed?: number;
+    /** Statistiques des joueurs ; par défaut pas enregistrées. */
+    playerStats?: PlayerStats | null;
+}
+
 /**
  * Un duel ranked entre deux joueurs de deux salles différentes.
  *
@@ -45,15 +54,21 @@ export class RankedDuel implements MatchHost {
     private readonly seats: readonly RankedSeat[];
     private readonly scheduler: Scheduler;
     private readonly ratings: RatingStore;
+    /** Statistiques des joueurs (null : pas enregistrées). */
+    private readonly playerStats: PlayerStats | null;
+    /** Ce que font les deux joueurs pendant le duel, pour leurs statistiques. */
+    private readonly tally: GameTally;
     private readonly match: ClassicMatch;
     private cancelTimer: (() => void) | null = null;
     private finished = false;
 
-    constructor(seats: readonly [RankedSeat, RankedSeat], scheduler: Scheduler, ratings: RatingStore, seed = Math.floor(Math.random() * 2 ** 32)) {
+    constructor(seats: readonly [RankedSeat, RankedSeat], scheduler: Scheduler, ratings: RatingStore, options: RankedDuelOptions = {}) {
         this.seats = seats;
         this.scheduler = scheduler;
         this.ratings = ratings;
-        this.seed = seed >>> 0;
+        this.playerStats = options.playerStats ?? null;
+        this.tally = new GameTally(seats[0].language);
+        this.seed = (options.seed ?? Math.floor(Math.random() * 2 ** 32)) >>> 0;
         this.random = Random.seeded(this.seed);
         const seatOf = (sid: string): RankedSeat | undefined => seats.find((seat) => seat.player.sid === sid);
         this.game = {
@@ -86,6 +101,7 @@ export class RankedDuel implements MatchHost {
         for (const seat of this.seats) {
             seat.paired(this);
             this.game.state.names[seat.player.sid] = seat.player.name;
+            this.tally.join(seat.player.sid, seat.player);
         }
         this.log(`duel ${this.seats.map((seat) => seat.player.name).join(" contre ")} en ${this.game.language}`);
         this.run(() => this.match.begin(this.seats.map((seat) => seat.player.sid)));
@@ -137,6 +153,7 @@ export class RankedDuel implements MatchHost {
         this.finished = true;
         const winner = this.game.state.winner;
         this.rate(winner);
+        this.saveStats(winner);
         for (const seat of this.seats) if (!seat.detached) seat.finish(ranking, winner);
     }
 
@@ -150,6 +167,20 @@ export class RankedDuel implements MatchHost {
             { userId: lost.player.userId, name: lost.player.name },
         );
         this.log(`élo : ${result.winner.name} ${result.winner.rating}, ${result.loser.name} ${result.loser.rating}`);
+    }
+
+    public placed(sid: string, word: string): void {
+        this.tally.placed(sid, word);
+    }
+
+    /** Un duel fini compte pour les deux joueurs, abandon compris. Une base en panne ne bloque jamais la fin. */
+    private saveStats(winner: string | null): void {
+        if (!this.playerStats) return;
+        try {
+            this.playerStats.record(this.tally.result(winner));
+        } catch (error) {
+            this.log(`statistiques non enregistrées : ${String(error)}`);
+        }
     }
 
     public nameOf(sid: string): string {

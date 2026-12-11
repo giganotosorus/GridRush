@@ -10,6 +10,8 @@ import { Random } from "../util/Random.ts";
 import { emptyState, type Game, type Match, type MatchHost } from "./Match.ts";
 import { RankedMatch } from "./ranked/RankedMatch.ts";
 import { RankedQueue } from "./ranked/RankedQueue.ts";
+import { GameTally } from "../stats/GameTally.ts";
+import type { PlayerStats } from "../stats/PlayerStats.ts";
 
 export type { Game } from "./Match.ts";
 
@@ -21,7 +23,8 @@ const END_RETRY_CODES: ReadonlySet<string> = new Set(["GAME_SERVER_DOWN", "RATE_
 /**
  * Une salle qui joue à GridRush : écoute la salle, choisit le mode (option « Mode » de l'hôte),
  * et confie chaque partie à un Match (ClassicMatch, InfiniteMatch ou RankedMatch).
- * Corrige aussi la base de mots d'après chaque verdict du serveur, dans les deux modes.
+ * Corrige aussi la base de mots d'après chaque verdict du serveur, dans les deux modes,
+ * et enregistre les statistiques des joueurs à la fin de chaque partie classique ou infinie (le ranked a les siennes, RankedDuel).
  *
  * Le jeu vit dans le Match ; game.state n'en est que le reflet public, et game.view(sid) le reflet privé de chaque joueur.
  */
@@ -32,12 +35,17 @@ export class GridRushGame implements MatchHost {
     private readonly letters: LetterStatsProvider;
     /** File d'attente ranked, partagée par toutes les salles du process. */
     private readonly rankedQueue: RankedQueue;
+    /** Statistiques des joueurs (null : pas enregistrées). */
+    private readonly playerStats: PlayerStats | null;
+    /** Ce que font les joueurs de la partie en cours, pour leurs statistiques. */
+    private tally: GameTally | null = null;
     private letterStats: LetterStats | null = null;
     private match: Match | null = null;
     private cancelPhaseTimer: (() => void) | null = null;
 
-    constructor(game: Game, letters: LetterStatsProvider, dictionaries: Dictionaries, rankedQueue = new RankedQueue()) {
+    constructor(game: Game, letters: LetterStatsProvider, dictionaries: Dictionaries, rankedQueue = new RankedQueue(), playerStats: PlayerStats | null = null) {
         this.game = game;
+        this.playerStats = playerStats;
         this.letters = letters;
         this.dictionaries = dictionaries;
         this.rankedQueue = rankedQueue;
@@ -97,6 +105,7 @@ export class GridRushGame implements MatchHost {
         const resuming = this.state.match === this.game.match && ACTIVE_PHASES.has(this.state.phase) && this.state.round > 0;
         // Une partie reprise garde son mode ; une nouvelle prend celui de l'hôte.
         const mode = resuming ? this.state.mode : this.mode;
+        this.tally = null;
         const stats = await this.loadStats();
         if (signal.aborted) return;
         // Mode infini : les mots de la langue, lus dans la base au premier besoin.
@@ -113,6 +122,7 @@ export class GridRushGame implements MatchHost {
         else this.match = dictionary ? new InfiniteMatch(this, dictionary) : new ClassicMatch(this);
 
         if (resuming) {
+            this.tally = this.resumedTally(mode);
             this.match.resume();
             return;
         }
@@ -126,6 +136,10 @@ export class GridRushGame implements MatchHost {
             this.end([]);
             return;
         }
+        if (mode !== "ranked") {
+            this.tally = new GameTally(this.game.language);
+            for (const player of players) this.tally.join(player.sid, player);
+        }
         const label = mode === "infinite" ? "infinie" : mode === "ranked" ? "ranked" : "classique";
         this.log(`partie ${label} lancée avec ${players.length} joueur(s)`);
         this.match.begin(players.map((player) => player.sid));
@@ -133,6 +147,8 @@ export class GridRushGame implements MatchHost {
 
     private onStop(): void {
         this.match?.dispose();
+        // Une partie arrêtée avant sa fin ne compte pas dans les statistiques.
+        this.tally = null;
         this.cancelPhaseTimer = null;
         this.match = null;
         // Une partie finie garde son résultat affiché ; une partie coupée par la salle revient à l'attente.
@@ -178,6 +194,7 @@ export class GridRushGame implements MatchHost {
 
     /** Termine la partie côté Word Bomb, en réessayant tant que le serveur est indisponible. */
     public end(ranking: readonly string[], scores?: Record<string, number>, outcome?: "loss"): void {
+        this.saveStats();
         const signal = this.game.signal;
         const seated = ranking.filter((sid) => {
             const player = this.game.players.get(sid);
@@ -193,6 +210,42 @@ export class GridRushGame implements MatchHost {
             });
         };
         attempt();
+    }
+
+    // ───────────────────────── Statistiques ─────────────────────────
+
+    public placed(sid: string, word: string): void {
+        this.tally?.placed(sid, word);
+    }
+
+    /** Enregistre la partie qui finit (une seule fois). Une base en panne ne bloque jamais la fin de partie. */
+    private saveStats(): void {
+        const tally = this.tally;
+        this.tally = null;
+        if (!tally || !this.playerStats) return;
+        try {
+            this.playerStats.record(tally.result(this.state.winner));
+        } catch (error) {
+            this.log(`statistiques non enregistrées : ${String(error)}`);
+        }
+    }
+
+    /**
+     * Après un redémarrage du process, au mieux : les joueurs de la partie encore dans la salle (on ne connaît pas
+     * le compte des autres), et les mots de leur vue (la manche en cours ; ceux des manches d'avant sont perdus).
+     * Une partie reprise déjà finie a pu être enregistrée avant le redémarrage : elle ne l'est pas une seconde fois.
+     */
+    private resumedTally(mode: GameMode): GameTally | null {
+        if (mode === "ranked" || this.state.phase === "over") return null;
+        const tally = new GameTally(this.game.language);
+        const sids = new Set([...this.state.alive, ...this.state.out.map((out) => out.sid), ...Object.keys(this.state.wordCounts)]);
+        for (const sid of sids) {
+            const player = this.game.players.get(sid);
+            if (!player) continue;
+            tally.join(sid, player);
+            for (const found of this.game.view(sid).words ?? []) tally.placed(sid, found.word);
+        }
+        return tally;
     }
 
     public nameOf(sid: string): string {

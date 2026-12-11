@@ -17,6 +17,7 @@ import type { FrequencyFile } from "../src/lang/frequency.types.ts";
 import type { GameMode } from "../src/shared/options.ts";
 import { GIVE_UP_INPUT, type GridRushState, type GridRushView, type WordResult } from "../src/shared/protocol.ts";
 import { letterCount } from "../src/shared/qu.ts";
+import { PlayerStats } from "../src/stats/PlayerStats.ts";
 
 const frequencies = JSON.parse(
     readFileSync(path.join(import.meta.dirname, "..", "data", "letter-frequencies.json"), "utf8"),
@@ -203,6 +204,8 @@ interface SetupOptions {
     /** File ranked partagée entre plusieurs salles de test. */
     queue?: RankedQueue;
     language?: string;
+    /** Statistiques des joueurs. */
+    playerStats?: PlayerStats;
 }
 
 function setup(players: string[], options: SetupOptions = {}): FakeGame {
@@ -211,7 +214,7 @@ function setup(players: string[], options: SetupOptions = {}): FakeGame {
     if (options.language) fake.language = options.language;
     const stats = LetterStats.fromCounts("fr-FR", frequencies.languages["fr-FR"]!.letters, { weighted: true, source: "dictionary" })!;
     const letters = { get: async () => stats } as unknown as LetterStatsProvider;
-    new GridRushGame(fake as unknown as Game, letters, new Dictionaries(options.store ?? null), options.queue);
+    new GridRushGame(fake as unknown as Game, letters, new Dictionaries(options.store ?? null), options.queue, options.playerStats ?? null);
     for (const sid of players) void fake.join(sid, sid.toUpperCase());
     return fake;
 }
@@ -787,4 +790,114 @@ test("ranked : un compte contre lui-même (dev) ne change pas son élo", async (
     await flush();
     assert.equal(first.state.winner, "s1");
     assert.equal(ratings.get("sam"), null);
+});
+
+// ───────────────────────── Statistiques des joueurs ─────────────────────────
+
+/** Les mots d'une liste de chemins sur la grille en cours. */
+const wordsOn = (game: FakeGame, paths: number[][]) => paths.map((cells) => cells.map((cell) => game.state.grid[cell]).join(""));
+
+test("statistiques : une partie classique finie compte pour tous, partants compris", async () => {
+    const playerStats = new PlayerStats(":memory:");
+    const game = setup(["a", "b", "c", "d"], { playerStats });
+    await game.join("s", "S", true);
+    await flush();
+    await game.start();
+
+    // Manche 1 : d ne marque rien et sort ; c part (sa partie compte quand même, perdue).
+    game.advance(CONFIG.countdownMs);
+    const placed = wordsOn(game, [PATHS[0]!, PATHS[4]!]);
+    await game.submit("a", PATHS[0]!);
+    await game.submit("a", PATHS[4]!);
+    await game.submit("b", PATHS[0]!);
+    await game.submit("c", PATHS[1]!, false);
+    await game.leave("c");
+    game.advance(CONFIG.roundMs);
+    assert.deepEqual(game.state.recap!.players.filter((p) => p.eliminated).map((p) => p.sid), ["d"]);
+
+    // Manche 2 : a marque, b non → a gagne.
+    game.advance(CONFIG.recapMs + CONFIG.countdownMs);
+    placed.push(...wordsOn(game, [PATHS[0]!]));
+    await game.submit("a", PATHS[0]!);
+    game.advance(CONFIG.roundMs + CONFIG.recapMs);
+    await flush();
+    assert.equal(game.state.phase, "over");
+    assert.equal(game.state.winner, "a");
+
+    const a = playerStats.player("a", "fr-FR")!;
+    assert.equal(a.games, 1);
+    assert.equal(a.wins, 1);
+    assert.equal(a.words, 3, "chaque placement compte, d'une manche à l'autre");
+    const expected = new Map<string, number>();
+    for (const word of placed) expected.set(word, (expected.get(word) ?? 0) + 1);
+    assert.deepEqual(new Map(playerStats.words("a", "fr-fr").map((row) => [row.word, row.count])), expected, "langue sans casse");
+    assert.deepEqual(playerStats.player("b", "fr-FR")!.wins, 0);
+    assert.equal(playerStats.player("c", "fr-FR")!.games, 1);
+    assert.equal(playerStats.player("c", "fr-FR")!.words, 0, "mot refusé : rien");
+    assert.equal(playerStats.player("s", "fr-FR"), null, "un spectateur n'a pas joué");
+    assert.deepEqual(
+        playerStats.opponents("a", "fr-FR").map((row) => [row.userId, row.games, row.wins]).sort(),
+        [["b", 1, 1], ["c", 1, 1], ["d", 1, 1]],
+    );
+    assert.deepEqual(playerStats.opponents("d", "fr-FR").map((row) => row.wins), [0, 0, 0]);
+    assert.equal(playerStats.wordTotal("fr-FR", placed[0]!), [...placed, placed[0]].filter((word) => word === placed[0]).length, "a et b ont placé le même mot");
+});
+
+test("statistiques : partie arrêtée non comptée ; partie solo jouée mais pas gagnée ; infini compté", async () => {
+    const playerStats = new PlayerStats(":memory:");
+    const stopped = setup(["a", "b"], { playerStats });
+    await flush();
+    await stopped.start();
+    stopped.advance(CONFIG.countdownMs);
+    await stopped.submit("a", PATHS[0]!);
+    await stopped.stop();
+    assert.equal(playerStats.player("a", "fr-FR"), null);
+
+    const solo = setup(["a"], { playerStats });
+    await flush();
+    await solo.start();
+    solo.advance(CONFIG.countdownMs);
+    await solo.submit("a", PATHS[0]!);
+    solo.advance(CONFIG.roundMs + CONFIG.recapMs);
+    await flush();
+    assert.equal(solo.state.winner, "a");
+    assert.deepEqual(playerStats.player("a", "fr-FR"), { userId: "a", name: "A", language: "fr-fr", games: 1, wins: 0, words: 1, distinctWords: 1 });
+
+    const store = new MemoryStore({ "fr-FR": [] });
+    const infinite = setup(["a", "b"], { mode: "infinite", store, playerStats });
+    await flush();
+    await infinite.start();
+    infinite.advance(CONFIG.countdownMs);
+    await infinite.submit("b", PATHS[0]!);
+    await infinite.input("a", GIVE_UP_INPUT);
+    await infinite.input("b", GIVE_UP_INPUT);
+    await flush();
+    assert.equal(infinite.state.phase, "over");
+    assert.equal(infinite.state.winner, "b");
+    assert.equal(playerStats.player("a", "fr-FR")!.games, 2);
+    assert.deepEqual(playerStats.player("b", "fr-FR"), { userId: "b", name: "B", language: "fr-fr", games: 1, wins: 1, words: 1, distinctWords: 1 });
+    assert.deepEqual(playerStats.languages("a"), ["fr-fr"]);
+});
+
+test("statistiques : un duel ranked compte une fois pour chacun, avec l'adversaire de l'autre salle", async () => {
+    const playerStats = new PlayerStats(":memory:");
+    const scheduler = new FakeScheduler();
+    const queue = new RankedQueue(scheduler, { playerStats });
+    const room1 = setup(["a"], { mode: "ranked", queue, playerStats });
+    const room2 = setup(["b"], { mode: "ranked", queue, playerStats });
+    await flush();
+    await room1.start();
+    await room2.start();
+    scheduler.advance(CONFIG.countdownMs);
+    const word = wordsOn(room2, [PATHS[0]!])[0]!;
+    await room2.submit("b", PATHS[0]!);
+    await room2.leave("b");
+    await flush();
+    assert.equal(room1.state.winner, "a");
+
+    assert.deepEqual(playerStats.player("a", "fr-FR"), { userId: "a", name: "A", language: "fr-fr", games: 1, wins: 1, words: 0, distinctWords: 0 });
+    assert.deepEqual(playerStats.player("b", "fr-FR"), { userId: "b", name: "B", language: "fr-fr", games: 1, wins: 0, words: 1, distinctWords: 1 });
+    assert.deepEqual(playerStats.opponents("a", "fr-FR"), [{ userId: "b", name: "B", games: 1, wins: 1 }]);
+    assert.deepEqual(playerStats.opponents("b", "fr-FR"), [{ userId: "a", name: "A", games: 1, wins: 0 }]);
+    assert.deepEqual(playerStats.words("b", "fr-FR"), [{ word, count: 1 }]);
 });

@@ -20,6 +20,7 @@ Autres commandes : `npm test`, `npm run typecheck`, `npm run freq` (voir plus ba
 - Une clé ne fait tourner qu'un process à la fois (le suivant attend avec `ALREADY_RUNNING`) : crée une deuxième application Word Bomb pour le dev, avec Game mode activé, et mets sa clé dans `.env.dev`. Le dev tourne alors en même temps que la prod, dans les salles qui choisissent l'application de dev.
 - `WORDS_DB_PATH` : chaque verdict du serveur modifie la base. Fais pointer le dev vers une copie de la base de prod.
 - `RANKED_RATINGS_PATH` : les élos du dev, par défaut `data/ranked-ratings.dev.json` (jamais le fichier de la prod).
+- `STATS_DB_PATH` : les statistiques des joueurs du dev, par défaut `data/player-stats.dev.db` (jamais la base de la prod).
 - `GRIDRUSH_RANKED_SAME_ACCOUNT=1` : en ranked, un compte peut s'affronter lui-même (deux salles dans deux onglets), pour tester seul (son élo ne bouge pas). Réservé au dev.
 
 ## Règles
@@ -68,6 +69,25 @@ Un mode interne à GridRush, sans rapport avec le ranked de Word Bomb : pas de c
 - Fin : dans la salle du gagnant, il gagne ; dans celle du perdant, son joueur est classé avec `outcome: "loss"` (personne ne gagne dans sa salle). Un vieux serveur de jeu ignore `outcome` et l'afficherait gagnant.
 - Élo par compte Word Bomb : 1000 au départ, K = 32 (`CONFIG.ranked`). Il bouge à la fin de chaque duel qui a un gagnant ; un abandon compte comme une défaite. Est classé qui a fini au moins un duel ; à élo égal, même rang. Les élos sont dans un fichier JSON (`RANKED_RATINGS_PATH`, par défaut `data/ranked-ratings.json`, ignoré par git), réécrit après chaque duel. Un fichier illisible au démarrage n'est jamais écrasé : les élos ne sont alors plus enregistrés.
 - Un redémarrage du process perd les duels en cours (parties annulées) ; un joueur qui attendait reprend sa place dans la file.
+
+## Statistiques des joueurs
+
+Une base SQLite à part (`STATS_DB_PATH`, par défaut `data/player-stats.db`, ignorée par git), créée au premier lancement. Tout y est par compte Word Bomb (`userId`) et par langue de la partie (celle de la salle, sans casse : `fr-FR` = `fr-fr`), dans les trois modes :
+
+| Table | Contenu |
+|---|---|
+| `players` | dernier nom connu de chaque compte |
+| `player_languages` | parties jouées, gagnées, mots placés (au total) |
+| `opponents` | pour chaque autre compte croisé : parties jouées ensemble, et gagnées par le joueur |
+| `placed_words` | chaque mot placé et combien de fois, toutes parties confondues |
+
+- Une partie compte quand elle finit (`game.end`), pour chacun de ceux qui l'ont commencée, y compris ceux qui sont partis ou ont abandonné en route (jouée, perdue). Les spectateurs et les arrivées en cours de partie ne comptent pas. Une partie arrêtée par la salle, annulée ou une file ranked quittée ne compte pas.
+- Gagnée : le gagnant de la partie (`state.winner`), et seulement contre au moins un autre compte : une partie solo est jouée, pas gagnée. Deux sessions d'un même compte n'en font qu'une.
+- Mots : chaque mot accepté compte, un même mot placé dans deux manches compte deux fois. Le total d'un mot pour tous les joueurs : `PlayerStats.wordTotal`.
+- Ranked : le duel est enregistré une fois, par le `RankedDuel`, avec les deux joueurs (chacun a l'autre pour adversaire, même dans une autre salle).
+- Après un redémarrage en cours de partie, au mieux : seuls les joueurs encore dans la salle comptent, avec les mots de la manche en cours.
+- Une base en panne n'empêche jamais une partie de finir (erreur dans le journal).
+- Lecture : `player`, `languages`, `opponents`, `words`, `wordTotal` dans `src/stats/PlayerStats.ts` (rien n'est encore affiché en jeu).
 
 ## La base de mots
 
@@ -124,6 +144,7 @@ src/
   game/PlayerRound.ts      les mots d'un joueur dans une manche
   game/EliminationPolicy.ts qui est éliminé
   game/Scoring.ts          barème
+  stats/                   statistiques des joueurs : décompte d'une partie (GameTally), base SQLite (PlayerStats)
   grid/Grid.ts             grille, voisinage, validation d'un chemin
   grid/GridGenerator.ts    tirage équilibré
   lang/                    fréquences des lettres par langue

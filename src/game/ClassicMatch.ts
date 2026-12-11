@@ -30,6 +30,7 @@ export class ClassicMatch extends Match {
         if (!this.round || this.state.phase !== "playing") return { ok: false, word: submission.typed, reason: "notPlaying", path: [] };
         const result = this.round.submit(sid, submission);
         if (result.ok) {
+            this.host.placed(sid, result.word);
             this.state.scores[sid] = this.round.scoreOf(sid);
             this.state.wordCounts[sid] = this.round.wordsOf(sid).length;
             this.setView(sid, this.round.wordsOf(sid));

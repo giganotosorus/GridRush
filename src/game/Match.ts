@@ -30,6 +30,8 @@ export interface MatchHost {
      * outcome "loss" : personne ne gagne dans cette salle (ranked : le joueur de la salle a perdu contre l'autre).
      */
     end(ranking: readonly string[], scores?: Record<string, number>, outcome?: "loss"): void;
+    /** Un mot accepté, pour les statistiques. Appelé avant que la partie puisse finir (end) à cause de lui. */
+    placed(sid: string, word: string): void;
     nameOf(sid: string): string;
     log(message: string): void;
 }

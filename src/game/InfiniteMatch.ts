@@ -53,6 +53,7 @@ export class InfiniteMatch extends Match {
             return { ok: false, word: submission.typed, reason: "notPlaying", path: [] };
         }
         const result = this.round.submit(sid, submission);
+        if (result.ok) this.host.placed(sid, result.word);
 
         // Le verdict vaut pour la langue du joueur : il ne touche aux mots possibles que si c'est celle de la grille.
         if ((player.language ?? this.game.language).toLowerCase() === this.game.language.toLowerCase()) {

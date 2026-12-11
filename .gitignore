@@ -6,3 +6,4 @@ PROMPT.md
 database.db
 data/ranked-ratings*.json
 data/ranked-ratings*.json.tmp
+data/player-stats*.db*

@@ -7,6 +7,7 @@ import { GridRushGame } from "./game/GridRushGame.ts";
 import { RankedQueue, systemScheduler } from "./game/ranked/RankedQueue.ts";
 import { RatingStore } from "./game/ranked/RatingStore.ts";
 import { LetterStatsProvider } from "./lang/LetterStatsProvider.ts";
+import { PlayerStats } from "./stats/PlayerStats.ts";
 import { MODE_OPTIONS } from "./shared/options.ts";
 import type { GridRushState, GridRushView } from "./shared/protocol.ts";
 
@@ -24,10 +25,13 @@ export class GridRushApp {
     private readonly letters: LetterStatsProvider;
     private readonly database: WordDatabase | null;
     private readonly dictionaries: Dictionaries;
+    /** Statistiques des joueurs, communes à toutes les salles (null : pas enregistrées). */
+    private readonly playerStats = GridRushApp.openPlayerStats();
     /** Une file ranked pour toutes les salles : c'est elle qui apparie des joueurs de salles différentes. */
     private readonly rankedQueue = new RankedQueue(systemScheduler, {
         sameAccount: process.env.GRIDRUSH_RANKED_SAME_ACCOUNT === "1",
         ratings: new RatingStore(path.resolve(GridRushApp.ROOT, process.env.RANKED_RATINGS_PATH?.trim() || "data/ranked-ratings.json")),
+        playerStats: this.playerStats,
     });
 
     private constructor(bot: WordBomb) {
@@ -60,6 +64,19 @@ export class GridRushApp {
         }
     }
 
+    /** La base des statistiques des joueurs : STATS_DB_PATH (par défaut data/player-stats.db), créée au besoin. */
+    private static openPlayerStats(): PlayerStats | null {
+        const file = path.resolve(GridRushApp.ROOT, process.env.STATS_DB_PATH?.trim() || "data/player-stats.db");
+        try {
+            const stats = new PlayerStats(file);
+            console.log(`[Stats] statistiques des joueurs dans ${file}`);
+            return stats;
+        } catch (error) {
+            console.error(`[Stats] impossible d'ouvrir ${file} : les statistiques ne seront pas enregistrées.`, error);
+            return null;
+        }
+    }
+
     public static async start(options: AppOptions): Promise<GridRushApp> {
         const key = process.env.WORDBOMB_KEY ?? process.env.WORDBOMB_APP_TOKEN;
         if (!key) throw new Error("Clé manquante : mets WORDBOMB_KEY (ou WORDBOMB_APP_TOKEN) dans .env");
@@ -87,7 +104,7 @@ export class GridRushApp {
         bot.mode<GridRushState, GridRushView, typeof MODE_OPTIONS>(
             { client: GridRushApp.CLIENT_DIR, watch: options.watchClient, syncMs: CONFIG.syncMs, options: MODE_OPTIONS },
             (game) => {
-                new GridRushGame(game, this.letters, this.dictionaries, this.rankedQueue);
+                new GridRushGame(game, this.letters, this.dictionaries, this.rankedQueue, this.playerStats);
             },
         );
     }
@@ -95,5 +112,6 @@ export class GridRushApp {
     public async stop(): Promise<void> {
         await this.bot.close();
         this.database?.close();
+        this.playerStats?.close();
     }
 }
