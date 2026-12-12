@@ -14,7 +14,7 @@ import { Grid } from "../src/grid/Grid.ts";
 import { LetterStats } from "../src/lang/LetterStats.ts";
 import type { LetterStatsProvider } from "../src/lang/LetterStatsProvider.ts";
 import type { FrequencyFile } from "../src/lang/frequency.types.ts";
-import type { GameMode } from "../src/shared/options.ts";
+import { rulesOf, type GameMode } from "../src/shared/options.ts";
 import { GIVE_UP_INPUT, type GridRushState, type GridRushView, type WordResult } from "../src/shared/protocol.ts";
 import { letterCount } from "../src/shared/qu.ts";
 import { PlayerStats } from "../src/stats/PlayerStats.ts";
@@ -38,7 +38,7 @@ class FakeGame {
     public started = false;
     public match = 0;
     public language = "fr-FR";
-    public options: { mode: GameMode } = { mode: "classic" };
+    public options: { mode: GameMode; bonusRequired: boolean; noThreeLetters: boolean } = { mode: "classic", bonusRequired: false, noThreeLetters: false };
     public state = {} as GridRushState;
     public readonly players = new Map<string, FakePlayer>();
     /** Classement de chaque fin de partie ([] pour abort), et les scores envoyés. */
@@ -200,6 +200,9 @@ class MemoryStore implements WordStore {
 
 interface SetupOptions {
     mode?: GameMode;
+    /** Options de l'hôte « Case dorée obligatoire » et « Interdire les mots de 3 lettres ». */
+    bonusRequired?: boolean;
+    noThreeLetters?: boolean;
     store?: MemoryStore | null;
     /** File ranked partagée entre plusieurs salles de test. */
     queue?: RankedQueue;
@@ -210,7 +213,7 @@ interface SetupOptions {
 
 function setup(players: string[], options: SetupOptions = {}): FakeGame {
     const fake = new FakeGame();
-    fake.options = { mode: options.mode ?? "classic" };
+    fake.options = { mode: options.mode ?? "classic", bonusRequired: options.bonusRequired ?? false, noThreeLetters: options.noThreeLetters ?? false };
     if (options.language) fake.language = options.language;
     const stats = LetterStats.fromCounts("fr-FR", frequencies.languages["fr-FR"]!.letters, { weighted: true, source: "dictionary" })!;
     const letters = { get: async () => stats } as unknown as LetterStatsProvider;
@@ -226,6 +229,13 @@ const PATHS = [
     [4, 5, 6],
     [5, 6, 7],
     [0, 1, 2, 3],
+];
+
+/** Des chemins de 4 cases, pour le ranked (pas de mots de 3 lettres). */
+const LONG_PATHS = [
+    [0, 1, 2, 3],
+    [4, 5, 6, 7],
+    [8, 9, 10, 11],
 ];
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
@@ -280,7 +290,7 @@ test("partie complète : manches, élimination du dernier, gagnant", async () =>
 
     game.advance(CONFIG.countdownMs);
     assert.equal(game.state.phase, "playing");
-    assert.equal(game.state.grid.length, Grid.CELLS);
+    assert.equal(game.state.grid.length, 16);
 
     // a : 2 mots, b : 1 mot, c : rien → c est éliminé
     assert.equal((await game.submit("a", PATHS[0]!)).ok, true);
@@ -605,8 +615,127 @@ test("mode infini : un mot possible refusé sort de la base et des mots possible
     await flush();
     assert.deepEqual(game.ended, [["b", "a"]], "c a quitté la salle");
     // La révélation correspond au solveur sur la base mise à jour.
-    const solved = GridSolver.solve(new Grid(game.state.grid, game.state.bonusCell), new Dictionaries(store).list("fr-FR")!);
+    const solved = GridSolver.solve(new Grid(game.state.grid, game.state.bonusCell), new Dictionaries(store).list("fr-FR")!, game.state.rules);
     assert.deepEqual(reveal.words.map((entry) => entry.word), solved);
+});
+
+// ───────────────────────── Règles au choix de l'hôte ─────────────────────────
+
+/** Tous les mots de 3 et 4 lettres qui finissent en -E ou -S : beaucoup de mots possibles sur n'importe quelle grille. */
+function manyWords(): string[] {
+    const alphabet = Object.keys(frequencies.languages["fr-FR"]!.letters).filter((letter) => /^[A-Z]$/.test(letter));
+    const threes = alphabet.flatMap((x) => alphabet.flatMap((y) => ["E", "S"].map((z) => x + y + z)));
+    return [...threes, ...alphabet.flatMap((x) => threes.map((word) => x + word))];
+}
+
+/** Trois cases voisines qui passent ou non par la case dorée, sans case Qu (sauf si c'est la case dorée). */
+function pathThrough(game: FakeGame, bonus: boolean): number[] {
+    const grid = new Grid(game.state.grid, game.state.bonusCell);
+    const plain = (cell: number) => cell === grid.bonusCell || grid.letterAt(cell).length === 1;
+    for (let a = 0; a < grid.cells; a++)
+        for (const b of grid.neighbors(a))
+            for (const c of grid.neighbors(b))
+                if (c !== a && [a, b, c].every(plain) && grid.usesBonus([a, b, c]) === bonus) return [a, b, c];
+    throw new Error("aucun chemin");
+}
+
+test("mode 5x5 : le classique sur 25 cases, manches de 90 s", async () => {
+    const game = setup(["a", "b"], { mode: "classic5x5" });
+    await flush();
+    assert.equal(game.state.rules.gridSize, 5, "connu dès le lobby");
+    await game.start();
+    game.advance(CONFIG.countdownMs);
+    assert.equal(game.state.grid.length, 25);
+    assert.equal(game.state.phaseMs, CONFIG.roundMs5x5);
+    assert.equal((await game.submit("a", [4, 9, 14, 19, 24])).ok, true, "la dernière colonne");
+    const wrap = await game.submit("a", [4, 5, 6]);
+    assert.equal(!wrap.ok && wrap.reason, "badPath");
+    game.advance(CONFIG.roundMs5x5);
+    assert.equal(game.state.phase, "recap");
+    assert.deepEqual(game.state.wins, { a: 1 }, "duel en manches gagnées");
+});
+
+test("mots de 3 lettres interdits : refusés en classique, absents des mots possibles en infini", async () => {
+    const store = new MemoryStore({ "fr-FR": manyWords() });
+    for (const mode of ["classic", "classic5x5", "infinite"] as const) {
+        const game = setup(["a", "b"], { mode, store, noThreeLetters: true });
+        await flush();
+        await game.start();
+        game.advance(CONFIG.countdownMs);
+        const refused = await game.submit("a", pathThrough(game, false));
+        assert.equal(!refused.ok && refused.reason, "tooShort", mode);
+        if (mode !== "infinite") continue;
+        await game.input("a", GIVE_UP_INPUT);
+        await game.input("b", GIVE_UP_INPUT);
+        assert.ok(game.state.reveal!.words.length > 0);
+        assert.ok(game.state.reveal!.words.every((entry) => letterCount(entry.word) >= 4));
+    }
+});
+
+test("case dorée obligatoire : grilles jouables, mots refusés sans elle, pas de +3", async () => {
+    const store = new MemoryStore({ "fr-FR": manyWords() });
+    for (const mode of ["classic", "classic5x5", "infinite"] as const) {
+        const game = setup(["a", "b"], { mode, store, bonusRequired: true });
+        await flush();
+        await game.start();
+        game.advance(CONFIG.countdownMs);
+        const solve = () => GridSolver.solve(new Grid(game.state.grid, game.state.bonusCell), new Dictionaries(store).list("fr-FR")!, game.state.rules);
+        assert.ok(solve().length >= CONFIG.grid.minBonusWords, mode);
+        if (mode === "infinite") assert.equal(game.state.total, solve().length, "seuls les mots par la case dorée sont à trouver");
+
+        const total = game.state.total;
+        const without = await game.submit("a", pathThrough(game, false));
+        assert.equal(!without.ok && without.reason, "noBonus", mode);
+        assert.equal(game.state.total, total, "un mot hors case dorée ne devient pas possible");
+        const cells = pathThrough(game, true);
+        const through = await game.submit("a", cells);
+        assert.equal(through.ok && through.points, Scoring.pointsFor(letterCount(wordOf(game, cells)), false), mode);
+        assert.equal(through.ok && through.bonus, false);
+    }
+    // Sans base pour la langue, le classique se joue quand même.
+    const bare = setup(["a"], { bonusRequired: true });
+    await flush();
+    await bare.start();
+    bare.advance(CONFIG.countdownMs);
+    assert.equal(bare.state.phase, "playing");
+});
+
+test("règles : suivent les options dans le lobby, fixées pendant la partie ; un vieil état repris a celles par défaut", async () => {
+    const game = setup(["a"]);
+    await flush();
+    game.options = { mode: "classic", bonusRequired: false, noThreeLetters: true };
+    await game.fire("options", {});
+    await flush();
+    assert.deepEqual(game.state.rules, rulesOf("classic", { noThreeLetters: true }));
+    await game.start();
+    assert.equal(game.state.rules.minLength, 4);
+
+    const resumed = new FakeGame();
+    resumed.resumed = resumed.started = true;
+    resumed.match = game.match;
+    resumed.options = { mode: "classic", bonusRequired: true, noThreeLetters: true };
+    const old = structuredClone(game.state) as Partial<GridRushState>;
+    delete old.rules;
+    resumed.state = old as GridRushState;
+    const stats = LetterStats.fromCounts("fr-FR", frequencies.languages["fr-FR"]!.letters, { weighted: true, source: "dictionary" })!;
+    new GridRushGame(resumed as unknown as Game, { get: async () => stats } as unknown as LetterStatsProvider, new Dictionaries(null));
+    assert.deepEqual(resumed.state.rules, rulesOf("classic"));
+});
+
+test("ranked : mots de 3 lettres toujours interdits, options de la salle ignorées", async () => {
+    const scheduler = new FakeScheduler();
+    const queue = new RankedQueue(scheduler, { ratings: new RatingStore(null) });
+    const room1 = setup(["a"], { mode: "ranked", queue, bonusRequired: true });
+    const room2 = setup(["b"], { mode: "ranked", queue });
+    await flush();
+    assert.equal(room1.state.rules.minLength, 4, "annoncé dès le lobby");
+    await room1.start();
+    await room2.start();
+    scheduler.advance(CONFIG.ranked.introMs);
+    for (const room of [room1, room2]) assert.deepEqual(room.state.rules, rulesOf("ranked"));
+    const refused = await room1.submit("a", plainPath(room1));
+    assert.equal(!refused.ok && refused.reason, "tooShort");
+    assert.equal((await room1.submit("a", LONG_PATHS[0]!)).ok, true);
 });
 
 test("ranked : deux salles appariées, mêmes grilles, l'adversaire apparaît partout, fin gagnée ou perdue", async () => {
@@ -643,21 +772,21 @@ test("ranked : deux salles appariées, mêmes grilles, l'adversaire apparaît pa
     scheduler.advance(CONFIG.ranked.introMs);
     assert.equal(room1.state.phase, "playing");
     assert.equal(room1.state.phaseMs, CONFIG.roundMs);
-    assert.equal(room1.state.grid.length, Grid.CELLS);
+    assert.equal(room1.state.grid.length, 16);
     assert.deepEqual(room1.state.grid, room2.state.grid, "même grille");
     assert.equal(room1.state.bonusCell, room2.state.bonusCell);
 
     // Manche 1 : b marque, son score apparaît dans la salle de a ; ses mots restent dans sa vue privée.
     const endsAt = room1.state.phaseEndsAt;
-    assert.equal((await room2.submit("b", PATHS[0]!)).ok, true);
+    assert.equal((await room2.submit("b", LONG_PATHS[0]!)).ok, true);
     assert.ok(Math.abs(room1.state.phaseEndsAt - endsAt) < 5 && room1.state.phaseMs === CONFIG.roundMs, "un mot ne relance pas le chrono");
     assert.ok(room1.state.scores["b"]! > 0);
     assert.equal(room1.state.wordCounts["b"], 1);
     assert.equal(room2.view("b").words.length, 1);
     assert.equal(room1.view("a").words.length, 0);
-    const foreign = await room1.submit("a", PATHS[0]!);
+    const foreign = await room1.submit("a", LONG_PATHS[0]!);
     assert.equal(foreign.ok, true, "chacun marque le même mot");
-    for (const cells of PATHS.slice(1)) await room2.submit("b", cells);
+    for (const cells of LONG_PATHS.slice(1)) await room2.submit("b", cells);
 
     scheduler.advance(CONFIG.roundMs);
     for (const room of [room1, room2]) {
@@ -672,7 +801,7 @@ test("ranked : deux salles appariées, mêmes grilles, l'adversaire apparaît pa
     assert.equal(room1.state.round, 2);
     assert.deepEqual(room1.state.grid, room2.state.grid);
     assert.notEqual(room1.state.grid.join(""), grid1);
-    await room2.submit("b", PATHS[0]!);
+    await room2.submit("b", LONG_PATHS[0]!);
     scheduler.advance(CONFIG.roundMs);
     assert.equal(room1.state.winner, "b");
     assert.equal(room1.state.recap!.players[0]!.score > 0, true);
@@ -981,8 +1110,8 @@ test("statistiques : un duel ranked compte une fois pour chacun, avec l'adversai
     await room1.start();
     await room2.start();
     scheduler.advance(CONFIG.ranked.introMs);
-    const word = wordsOn(room2, [PATHS[0]!])[0]!;
-    await room2.submit("b", PATHS[0]!);
+    const word = wordsOn(room2, [LONG_PATHS[0]!])[0]!;
+    await room2.submit("b", LONG_PATHS[0]!);
     await room2.leave("b");
     await flush();
     assert.equal(room1.state.winner, "a");

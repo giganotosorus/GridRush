@@ -164,9 +164,12 @@ html, body {
     width: var(--board);
     height: var(--board);
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    grid-template-rows: repeat(4, 1fr);
-    gap: calc(var(--board) * 0.03);
+    /* --size : côté de la grille, donné par GridView. --unit : ce que vaudrait le plateau en 4x4, pour garder les proportions des cases. */
+    --size: 4;
+    --unit: calc(var(--board) * 4 / var(--size));
+    grid-template-columns: repeat(var(--size), 1fr);
+    grid-template-rows: repeat(var(--size), 1fr);
+    gap: calc(var(--unit) * 0.03);
     touch-action: none;
     cursor: pointer;
 }
@@ -182,10 +185,10 @@ html, body {
     color: var(--tile-text);
     box-shadow: 0 4px 0 #c9c3b2;
     font-weight: 800;
-    font-size: calc(var(--board) * 0.12);
+    font-size: calc(var(--unit) * 0.12);
     transition: transform 0.08s, background 0.12s;
 }
-.cell.digraph { font-size: calc(var(--board) * 0.095); }
+.cell.digraph { font-size: calc(var(--unit) * 0.095); }
 .hidden-grid .cell { background: var(--surface-2); box-shadow: 0 4px 0 #191c27; }
 
 .cell.bonus { background: var(--gold); box-shadow: 0 4px 0 var(--gold-dark); }
@@ -194,7 +197,7 @@ html, body {
     position: absolute;
     top: 6%;
     right: 8%;
-    font-size: calc(var(--board) * 0.035);
+    font-size: calc(var(--unit) * 0.035);
     font-weight: 800;
     color: var(--tile-text);
     opacity: 0.7;
@@ -218,7 +221,7 @@ html, body {
 .trace-line {
     fill: none;
     stroke: rgba(255, 255, 255, 0.85);
-    stroke-width: calc(var(--board) * 0.025);
+    stroke-width: calc(var(--unit) * 0.025);
     stroke-linecap: round;
     stroke-linejoin: round;
 }

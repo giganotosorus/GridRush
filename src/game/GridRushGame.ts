@@ -2,7 +2,7 @@ import { WordBombError, type HostedPlayer, type HostedSubmit } from "@wordbombio
 import type { Dictionaries } from "../dict/Dictionaries.ts";
 import type { LetterStats } from "../lang/LetterStats.ts";
 import type { LetterStatsProvider } from "../lang/LetterStatsProvider.ts";
-import { modeOf, type GameMode } from "../shared/options.ts";
+import { modeOf, rulesOf, type GameMode, type GameRules } from "../shared/options.ts";
 import { WORD_EVENT, type GridRushState, type GridRushView, type Phase, type SubmitData, type UnsupportedReason, type WordResult } from "../shared/protocol.ts";
 import { ClassicMatch } from "./ClassicMatch.ts";
 import { InfiniteMatch } from "./InfiniteMatch.ts";
@@ -52,7 +52,9 @@ export class GridRushGame implements MatchHost {
 
         // Un état repris en cours de partie est gardé : onStart le reprendra. Sinon, état neuf.
         const kept = game.resumed && game.started && game.state.match === game.match && ACTIVE_PHASES.has(game.state.phase);
-        if (!kept) game.state = emptyState(game, "waiting", this.mode);
+        if (!kept) game.state = emptyState(game, "waiting", this.mode, this.rules);
+        // Un état gardé par une version d'avant les règles n'en a pas : c'étaient celles par défaut.
+        else game.state.rules ??= rulesOf(game.state.mode);
 
         // Les écouteurs sont posés avant tout await : join et start partent juste après le retour du handler.
         game.on("join", ({ player }) => this.onJoin(player));
@@ -81,6 +83,11 @@ export class GridRushGame implements MatchHost {
         return modeOf(this.game.options);
     }
 
+    /** Les règles de ce mode avec les options de l'hôte. */
+    private get rules(): GameRules {
+        return rulesOf(this.mode, this.game.options);
+    }
+
     public get stats(): LetterStats {
         if (!this.letterStats) throw new Error("statistiques de lettres pas encore chargées");
         return this.letterStats;
@@ -103,8 +110,9 @@ export class GridRushGame implements MatchHost {
     private async onStart(): Promise<void> {
         const signal = this.game.signal;
         const resuming = this.state.match === this.game.match && ACTIVE_PHASES.has(this.state.phase) && this.state.round > 0;
-        // Une partie reprise garde son mode ; une nouvelle prend celui de l'hôte.
+        // Une partie reprise garde son mode et ses règles ; une nouvelle prend ceux de l'hôte.
         const mode = resuming ? this.state.mode : this.mode;
+        const rules = resuming ? this.state.rules : this.rules;
         this.tally = null;
         const stats = await this.loadStats();
         if (signal.aborted) return;
@@ -112,7 +120,7 @@ export class GridRushGame implements MatchHost {
         const dictionary = mode === "infinite" ? this.dictionaries.list(this.game.language) : null;
         const unsupported = this.unsupportedReason(stats, mode) ?? (mode === "infinite" && !dictionary ? "dictionary" : null);
         if (unsupported || !stats) {
-            this.game.state = { ...emptyState(this.game, "unsupported", mode), unsupported: unsupported ?? "alphabet" };
+            this.game.state = { ...emptyState(this.game, "unsupported", mode, rules), unsupported: unsupported ?? "alphabet" };
             this.log(`partie annulée : ${unsupported === "dictionary" ? `pas de dictionnaire ${this.game.language} pour le mode infini` : `langue ${this.game.language} non jouable`}`);
             this.end([]);
             return;
@@ -127,7 +135,7 @@ export class GridRushGame implements MatchHost {
             return;
         }
         const players = [...this.game.players.values()].filter((player) => !player.spectating);
-        this.game.state = emptyState(this.game, "countdown", mode);
+        this.game.state = emptyState(this.game, "countdown", mode, rules);
         for (const player of this.game.players.values()) {
             this.state.names[player.sid] = player.name;
             this.game.view(player.sid, { words: [] });
@@ -140,8 +148,9 @@ export class GridRushGame implements MatchHost {
             this.tally = new GameTally(this.game.language);
             for (const player of players) this.tally.join(player.sid, player);
         }
-        const label = mode === "infinite" ? "infinie" : mode === "ranked" ? "ranked" : "classique";
-        this.log(`partie ${label} lancée avec ${players.length} joueur(s)`);
+        const label = mode === "infinite" ? "infinie" : mode === "ranked" ? "ranked" : mode === "classic5x5" ? "5x5" : "classique";
+        const extras = `${rules.bonusRequired ? ", case dorée obligatoire" : ""}, ${rules.minLength} lettres minimum`;
+        this.log(`partie ${label} lancée avec ${players.length} joueur(s)${extras}`);
         this.match.begin(players.map((player) => player.sid));
     }
 
@@ -288,6 +297,7 @@ export class GridRushGame implements MatchHost {
         // Le résultat d'une partie finie reste affiché tant que la salle peut rejouer dans le mode choisi.
         if (phase === "over" && !unsupported) return;
         this.state.mode = mode;
+        this.state.rules = this.rules;
         this.state.phase = unsupported ? "unsupported" : "waiting";
         this.state.unsupported = unsupported;
     }

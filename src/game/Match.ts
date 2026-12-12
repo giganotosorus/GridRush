@@ -1,7 +1,7 @@
 import type { HostedGame, HostedPlayer } from "@wordbombio/sdk";
 import type { Dictionaries } from "../dict/Dictionaries.ts";
 import type { LetterStats } from "../lang/LetterStats.ts";
-import type { MODE_OPTIONS, GameMode } from "../shared/options.ts";
+import type { MODE_OPTIONS, GameMode, GameRules } from "../shared/options.ts";
 import type { GridRushState, GridRushView, Phase, WordResult } from "../shared/protocol.ts";
 import type { Random } from "../util/Random.ts";
 import type { Submission } from "./Round.ts";
@@ -36,11 +36,12 @@ export interface MatchHost {
     log(message: string): void;
 }
 
-/** État public neuf, pour une phase et un mode donnés. */
-export function emptyState(game: Pick<Game, "match" | "language">, phase: Phase, mode: GameMode): GridRushState {
+/** État public neuf, pour une phase, un mode et ses règles. */
+export function emptyState(game: Pick<Game, "match" | "language">, phase: Phase, mode: GameMode, rules: GameRules): GridRushState {
     return {
         match: game.match,
         mode,
+        rules,
         phase,
         unsupported: null,
         language: game.language,

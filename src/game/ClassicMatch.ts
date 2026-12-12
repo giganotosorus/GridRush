@@ -1,5 +1,6 @@
 import type { HostedPlayer } from "@wordbombio/sdk";
 import { CONFIG } from "../config.ts";
+import { GridFinder } from "../dict/GridFinder.ts";
 import { Grid } from "../grid/Grid.ts";
 import { GridGenerator } from "../grid/GridGenerator.ts";
 import type { RoundRecap, WordResult } from "../shared/protocol.ts";
@@ -12,6 +13,7 @@ import { Tournament } from "./Tournament.ts";
 /**
  * Le mode classique : countdown → playing → recap → (countdown → playing → recap)… → over.
  * Le dernier de chaque manche sort ; à deux au départ, duel en manches gagnées ; seul, une manche.
+ * Aussi le mode 5x5 (state.rules.gridSize), avec des manches plus longues.
  */
 export class ClassicMatch extends Match {
     /** Compte à rebours de la manche 1 (le ranked l'allonge pour l'écran « Adversaire trouvé ! »). */
@@ -66,7 +68,7 @@ export class ClassicMatch extends Match {
     private startCountdown(): void {
         const tournament = this.tournament!;
         const number = tournament.nextRound();
-        this.nextGrid = new GridGenerator(this.host.stats, this.host.random).generate();
+        this.nextGrid = this.drawGrid();
         this.round = null;
 
         const state = this.state;
@@ -87,16 +89,27 @@ export class ClassicMatch extends Match {
 
     private startPlaying(): void {
         const tournament = this.tournament!;
-        const grid = this.nextGrid ?? new GridGenerator(this.host.stats, this.host.random).generate();
+        const grid = this.nextGrid ?? this.drawGrid();
         this.nextGrid = null;
-        this.round = new Round(tournament.round, grid, this.game.language, tournament.alive);
+        this.round = new Round(tournament.round, grid, this.game.language, tournament.alive, this.state.rules);
 
         this.state.phase = "playing";
         this.state.grid = [...grid.letters];
         this.state.bonusCell = grid.bonusCell;
         this.host.log(`manche ${tournament.round} : ${grid.letters.join("")} (bonus ${grid.letterAt(grid.bonusCell)})`);
 
-        this.host.schedule(CONFIG.roundMs, () => this.finishRound());
+        this.host.schedule(this.state.rules.gridSize === 5 ? CONFIG.roundMs5x5 : CONFIG.roundMs, () => this.finishRound());
+    }
+
+    /**
+     * Une grille de la taille de la partie. Case dorée obligatoire : une grille où assez de mots passent par elle,
+     * d'après la base de mots ; dans une langue que la base n'a pas, le tirage ordinaire.
+     */
+    private drawGrid(): Grid {
+        const rules = this.state.rules;
+        const generator = new GridGenerator(this.host.stats, this.host.random, rules.gridSize);
+        const dictionary = rules.bonusRequired ? this.host.dictionaries.list(this.game.language) : null;
+        return dictionary ? GridFinder.find(generator, rules, dictionary, CONFIG.grid.minBonusWords).grid : generator.generate();
     }
 
     private finishRound(): void {
@@ -183,9 +196,9 @@ export class ClassicMatch extends Match {
         state.alive = this.tournament.alive;
         state.out = this.tournament.out;
 
-        if (state.grid.length === Grid.CELLS && state.bonusCell >= 0) {
+        if (state.grid.length === state.rules.gridSize ** 2 && state.bonusCell >= 0) {
             const players = this.tournament.alive.map((sid) => PlayerRound.fromWords(sid, this.game.view(sid).words ?? []));
-            this.round = new Round(state.round, new Grid(state.grid, state.bonusCell), this.game.language, players);
+            this.round = new Round(state.round, new Grid(state.grid, state.bonusCell), this.game.language, players, state.rules);
         }
         this.host.log(`reprise en phase ${state.phase}, manche ${state.round}`);
 

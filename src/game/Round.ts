@@ -1,5 +1,6 @@
-import { Grid } from "../grid/Grid.ts";
-import { MIN_WORD_LENGTH, type FoundWord, type WordResult } from "../shared/protocol.ts";
+import type { Grid } from "../grid/Grid.ts";
+import type { GameRules } from "../shared/options.ts";
+import type { FoundWord, WordResult } from "../shared/protocol.ts";
 import { letterCount } from "../shared/qu.ts";
 import { PlayerRound } from "./PlayerRound.ts";
 import { Scoring } from "./Scoring.ts";
@@ -28,12 +29,14 @@ export class Round {
     public readonly number: number;
     public readonly grid: Grid;
     private readonly language: string;
+    private readonly rules: GameRules;
     private readonly players = new Map<string, PlayerRound>();
 
-    constructor(number: number, grid: Grid, language: string, players: Iterable<PlayerRound | string>) {
+    constructor(number: number, grid: Grid, language: string, players: Iterable<PlayerRound | string>, rules: GameRules) {
         this.number = number;
         this.grid = grid;
         this.language = language;
+        this.rules = rules;
         for (const player of players) {
             const record = typeof player === "string" ? new PlayerRound(player) : player;
             this.players.set(record.sid, record);
@@ -56,9 +59,9 @@ export class Round {
         return this.players.get(sid)?.words ?? [];
     }
 
-    /** Juge un mot : chemin valide sur la grille, assez long, nouveau pour ce joueur et dans le dictionnaire. */
+    /** Juge un mot : chemin valide sur la grille, assez long, par la case dorée si elle est obligatoire, nouveau pour ce joueur et dans le dictionnaire. */
     public submit(sid: string, submission: Submission): WordResult {
-        const path = Round.cleanPath(submission.path);
+        const path = this.cleanPath(submission.path);
         const typed = submission.typed.normalize("NFC").toLocaleUpperCase(this.language);
         const player = this.players.get(sid);
         if (!player) return { ok: false, word: typed, reason: "notPlaying", path };
@@ -68,11 +71,14 @@ export class Round {
         if (forms === null || !forms.includes(typed)) return { ok: false, word: typed, reason: "badPath", path };
         const word = typed;
         const length = letterCount(word);
-        if (length < MIN_WORD_LENGTH) return { ok: false, word, reason: "tooShort", path };
+        if (length < this.rules.minLength) return { ok: false, word, reason: "tooShort", path };
+        const throughBonus = this.grid.usesBonus(path);
+        if (this.rules.bonusRequired && !throughBonus) return { ok: false, word, reason: "noBonus", path };
         if (player.has(word)) return { ok: false, word, reason: "alreadyFound", path };
         if (!submission.inDictionary) return { ok: false, word, reason: "notAWord", path };
 
-        const bonus = this.grid.usesBonus(path);
+        // Obligatoire, la case dorée ne rapporte rien de plus : tous les mots l'auraient.
+        const bonus = throughBonus && !this.rules.bonusRequired;
         const points = Scoring.pointsFor(length, bonus);
         player.add({ word, points, bonus }, submission.at);
         return { ok: true, word, points, bonus, path };
@@ -86,8 +92,8 @@ export class Round {
     }
 
     /** Un chemin renvoyé au client : seulement des index de cases, pour qu'il puisse le dessiner. */
-    private static cleanPath(path: unknown): number[] {
+    private cleanPath(path: unknown): number[] {
         if (!Array.isArray(path)) return [];
-        return path.filter((cell): cell is number => Grid.isCell(cell)).slice(0, Grid.CELLS);
+        return path.filter((cell): cell is number => this.grid.isCell(cell)).slice(0, this.grid.cells);
     }
 }

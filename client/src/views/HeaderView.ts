@@ -38,6 +38,7 @@ export class HeaderView extends Component<HTMLElement> {
         if (state.round === 0 || state.phase === "waiting" || state.phase === "unsupported") this.round.textContent = "";
         else if (infinite) this.round.textContent = this.i18n.t("infinite");
         else if (state.mode === "ranked") this.round.textContent = `${this.i18n.t("ranked")} · ${this.i18n.round(state.round)}`;
+        else if (state.mode === "classic5x5") this.round.textContent = `5x5 · ${this.i18n.round(state.round)}`;
         else this.round.textContent = this.i18n.round(state.round);
         this.el.classList.toggle("untimed", infinite);
         this.el.classList.toggle("playing", state.phase === "playing");

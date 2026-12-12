@@ -30,10 +30,11 @@ export class WordBar extends Component<HTMLDivElement> {
         this.set(word, "…", "pending");
     }
 
-    public result(result: WordResult): void {
+    /** `minLength` : nombre de lettres minimum de la partie, pour le refus « trop court ». */
+    public result(result: WordResult, minLength: number): void {
         this.stopTimer();
         if (result.ok) this.set(result.word, `+${result.points}${result.bonus ? " ★" : ""}`, "ok");
-        else this.set(result.word, this.i18n.reject(result.reason), "ko");
+        else this.set(result.word, this.i18n.reject(result.reason, minLength), "ko");
         this.clearTimer = setTimeout(() => {
             this.clearTimer = null;
             this.set("", "", "");

@@ -1,5 +1,6 @@
 import type { HostedPlayer } from "@wordbombio/sdk";
 import { CONFIG } from "../config.ts";
+import { GridFinder } from "../dict/GridFinder.ts";
 import { GridSolver } from "../dict/GridSolver.ts";
 import type { WordList } from "../dict/WordList.ts";
 import { Grid } from "../grid/Grid.ts";
@@ -87,13 +88,10 @@ export class InfiniteMatch extends Match {
 
     /** Tire une grille qui a assez de mots possibles dans la base. */
     private prepareGrid(): void {
-        const generator = new GridGenerator(this.host.stats, this.host.random);
-        let grid = generator.generate();
-        let words = GridSolver.solve(grid, this.dictionary);
-        for (let attempt = 1; attempt < CONFIG.infinite.maxGridAttempts && words.length < CONFIG.infinite.minWords; attempt++) {
-            grid = generator.generate();
-            words = GridSolver.solve(grid, this.dictionary);
-        }
+        const rules = this.state.rules;
+        const generator = new GridGenerator(this.host.stats, this.host.random, rules.gridSize);
+        const minWords = rules.bonusRequired ? CONFIG.grid.minBonusWords : CONFIG.infinite.minWords;
+        const { grid, words } = GridFinder.find(generator, rules, this.dictionary, minWords);
         this.nextGrid = grid;
         this.solutions.clear();
         for (const word of words) this.solutions.add(word);
@@ -103,7 +101,7 @@ export class InfiniteMatch extends Match {
         if (!this.nextGrid) this.prepareGrid();
         const grid = this.nextGrid!;
         this.nextGrid = null;
-        this.round = new Round(1, grid, this.game.language, this.participants);
+        this.round = new Round(1, grid, this.game.language, this.participants, this.state.rules);
         this.host.cancelSchedule();
 
         const state = this.state;
@@ -208,13 +206,13 @@ export class InfiniteMatch extends Match {
             // La grille tirée n'était pas dans l'état (secrète) : on en tire une autre.
             this.prepareGrid();
             this.host.schedule(Math.max(0, state.phaseEndsAt - this.game.now()), () => this.startPlaying());
-        } else if (state.phase === "playing" && state.grid.length === Grid.CELLS && state.bonusCell >= 0) {
+        } else if (state.phase === "playing" && state.grid.length === state.rules.gridSize ** 2 && state.bonusCell >= 0) {
             const grid = new Grid(state.grid, state.bonusCell);
             const players = this.participants.map((sid) =>
                 PlayerRound.fromWords(sid, this.game.players.has(sid) ? (this.game.view(sid).words ?? []) : []),
             );
-            this.round = new Round(1, grid, this.game.language, players);
-            for (const word of GridSolver.solve(grid, this.dictionary)) this.solutions.add(word);
+            this.round = new Round(1, grid, this.game.language, players, state.rules);
+            for (const word of GridSolver.solve(grid, this.dictionary, state.rules)) this.solutions.add(word);
             for (const player of players) for (const found of player.words) this.solutions.add(found.word);
             state.total = this.solutions.size;
         } else if (state.phase === "over" && state.reveal) {

@@ -1,32 +1,32 @@
-import { Grid } from "../grid/Grid.ts";
-import { MIN_WORD_LENGTH } from "../shared/protocol.ts";
+import type { Grid } from "../grid/Grid.ts";
+import type { GameRules } from "../shared/options.ts";
 import { QU_TILE, letterCount } from "../shared/qu.ts";
 import type { WordLookup } from "./WordList.ts";
 
 /**
  * Trouve tous les mots d'un dictionnaire qu'on peut tracer sur une grille : cases voisines (diagonales comprises),
- * chacune une fois par mot, au moins MIN_WORD_LENGTH lettres. Une case Qu vaut QU ou Q, comme pour les joueurs.
+ * chacune une fois par mot, avec les règles de la partie (nombre de lettres minimum, case dorée obligatoire). Une case Qu vaut QU ou Q, comme pour les joueurs.
  * Parcours en profondeur, coupé dès qu'aucun mot ne commence par le chemin en cours.
  */
 export class GridSolver {
-    private static readonly NEIGHBORS: readonly (readonly number[])[] = Array.from({ length: Grid.CELLS }, (_, cell) => Grid.neighbors(cell));
-
     /** Les mots trouvés, sans doublon, du plus long au plus court puis dans l'ordre alphabétique. */
-    public static solve(grid: Grid, dictionary: WordLookup): string[] {
+    public static solve(grid: Grid, dictionary: WordLookup, rules: Pick<GameRules, "minLength" | "bonusRequired">): string[] {
         const found = new Set<string>();
-        const used = new Array<boolean>(Grid.CELLS).fill(false);
+        const neighbors = grid.letters.map((_, cell) => grid.neighbors(cell));
+        const used = new Array<boolean>(grid.cells).fill(false);
 
         const visit = (cell: number, prefix: string): void => {
             used[cell] = true;
             for (const letters of GridSolver.valuesOf(grid.letterAt(cell))) {
                 const word = prefix + letters;
                 if (!dictionary.hasPrefix(word)) continue;
-                if (letterCount(word) >= MIN_WORD_LENGTH && dictionary.has(word)) found.add(word);
-                for (const next of GridSolver.NEIGHBORS[cell]!) if (!used[next]) visit(next, word);
+                const allowed = letterCount(word) >= rules.minLength && (!rules.bonusRequired || used[grid.bonusCell]);
+                if (allowed && dictionary.has(word)) found.add(word);
+                for (const next of neighbors[cell]!) if (!used[next]) visit(next, word);
             }
             used[cell] = false;
         };
-        for (let cell = 0; cell < Grid.CELLS; cell++) visit(cell, "");
+        for (let cell = 0; cell < grid.cells; cell++) visit(cell, "");
 
         return GridSolver.sort(found);
     }

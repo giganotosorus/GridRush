@@ -1,9 +1,9 @@
-import { BONUS_POINTS, GRID_SIZE } from "../../../src/shared/protocol.ts";
+import type { GameRules } from "../../../src/shared/options.ts";
+import { BONUS_POINTS } from "../../../src/shared/protocol.ts";
 import { QU_TILE } from "../../../src/shared/qu.ts";
 import { h, svg } from "../util/dom.ts";
 import { Component } from "./Component.ts";
 
-const CELLS = GRID_SIZE * GRID_SIZE;
 /** Rayon de la zone qui attrape le doigt, en fraction de la taille d'une case : laisse passer les diagonales. */
 const HIT_RADIUS = 0.42;
 const FLASH_MS = 450;
@@ -16,18 +16,21 @@ export interface GridViewEvents {
 }
 
 /**
- * La grille 4x4. Le joueur glisse (souris ou doigt) de case voisine en case voisine ;
+ * La grille, 4x4 ou 5x5 selon les règles. Le joueur glisse (souris ou doigt) de case voisine en case voisine ;
  * revenir sur l'avant-dernière case annule la dernière.
  */
 export class GridView extends Component<HTMLDivElement> {
     private readonly board: HTMLDivElement;
-    private readonly cells: HTMLDivElement[] = [];
+    private cells: HTMLDivElement[] = [];
+    /** Côté de la grille, 0 tant qu'elle n'est pas construite. */
+    private size = 0;
     private readonly line: SVGPolylineElement;
     private readonly overlay: SVGSVGElement;
     private readonly events: GridViewEvents;
 
     private letters: readonly string[] = [];
     private bonusCell = -1;
+    private bonusRequired = false;
     private enabled = false;
     private path: number[] = [];
     private pointerId: number | null = null;
@@ -37,16 +40,12 @@ export class GridView extends Component<HTMLDivElement> {
     constructor(events: GridViewEvents) {
         super(h("div", { class: "grid-view" }));
         this.events = events;
-        this.board = h("div", { class: "board" });
-        for (let i = 0; i < CELLS; i++) {
-            const cell = h("div", { class: "cell" }, h("span", { class: "letter" }));
-            this.cells.push(cell);
-            this.board.append(cell);
-        }
+        this.board = h("div", { class: "board hidden-grid" });
         this.overlay = svg("svg", { class: "trace" });
         this.line = svg("polyline", { class: "trace-line" });
         this.overlay.append(this.line);
         this.board.append(this.overlay);
+        this.resize(4);
         this.el.append(this.board);
 
         this.board.addEventListener("pointerdown", (e) => this.onDown(e));
@@ -58,12 +57,15 @@ export class GridView extends Component<HTMLDivElement> {
     }
 
     /** Affiche une grille (vide : cases cachées). Ne refait rien si elle n'a pas changé. */
-    public setGrid(letters: readonly string[], bonusCell: number): void {
-        if (bonusCell === this.bonusCell && letters.join() === this.letters.join()) return;
+    public setGrid(letters: readonly string[], bonusCell: number, rules: GameRules): void {
+        const same = rules.gridSize === this.size && rules.bonusRequired === this.bonusRequired && bonusCell === this.bonusCell;
+        if (same && letters.join() === this.letters.join()) return;
+        this.cancel();
         this.letters = [...letters];
         this.bonusCell = bonusCell;
-        this.cancel();
-        const hidden = letters.length !== CELLS;
+        this.bonusRequired = rules.bonusRequired;
+        if (rules.gridSize !== this.size) this.resize(rules.gridSize);
+        const hidden = letters.length !== this.cells.length;
         this.board.classList.toggle("hidden-grid", hidden);
         this.cells.forEach((cell, i) => {
             const tile = hidden ? "" : (letters[i] ?? "");
@@ -71,8 +73,17 @@ export class GridView extends Component<HTMLDivElement> {
             cell.classList.toggle("digraph", tile.length > 1);
             const isBonus = !hidden && i === bonusCell;
             cell.classList.toggle("bonus", isBonus);
-            cell.dataset["badge"] = isBonus ? `+${BONUS_POINTS}` : "";
+            cell.dataset["badge"] = isBonus && !rules.bonusRequired ? `+${BONUS_POINTS}` : "";
         });
+    }
+
+    /** Refait les cases pour une grille de ce côté. */
+    private resize(size: number): void {
+        this.size = size;
+        this.cells = Array.from({ length: size * size }, () => h("div", { class: "cell" }, h("span", { class: "letter" })));
+        this.rects = [];
+        this.board.style.setProperty("--size", String(size));
+        this.board.replaceChildren(...this.cells, this.overlay);
     }
 
     public setEnabled(enabled: boolean): void {
@@ -124,7 +135,7 @@ export class GridView extends Component<HTMLDivElement> {
         if (cell === last) return;
         if (cell === path[path.length - 2]) {
             path.pop();
-        } else if (!path.includes(cell) && GridView.adjacent(last, cell)) {
+        } else if (!path.includes(cell) && this.adjacent(last, cell)) {
             path.push(cell);
         } else {
             return;
@@ -200,9 +211,9 @@ export class GridView extends Component<HTMLDivElement> {
         return path.map((i) => this.letters[i] ?? "").join("");
     }
 
-    private static adjacent(a: number, b: number): boolean {
-        const dr = Math.abs(Math.floor(a / GRID_SIZE) - Math.floor(b / GRID_SIZE));
-        const dc = Math.abs((a % GRID_SIZE) - (b % GRID_SIZE));
+    private adjacent(a: number, b: number): boolean {
+        const dr = Math.abs(Math.floor(a / this.size) - Math.floor(b / this.size));
+        const dc = Math.abs((a % this.size) - (b % this.size));
         return a !== b && dr <= 1 && dc <= 1;
     }
 }

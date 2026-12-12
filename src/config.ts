@@ -4,6 +4,8 @@ export const CONFIG = {
     countdownMs: 3_000,
     /** Durée d'une manche. */
     roundMs: 60_000,
+    /** Durée d'une manche du mode 5x5 (plus de cases à explorer). */
+    roundMs5x5: 90_000,
     /** Durée du récap entre deux manches (et du récap final). */
     recapMs: 15_000,
     /** Une partie lancée à 2 se gagne au premier qui remporte ce nombre de manches (points non cumulés). */
@@ -25,10 +27,8 @@ export const CONFIG = {
     },
 
     infinite: {
-        /** Une grille du mode infini doit avoir au moins ce nombre de mots possibles dans la base… */
+        /** Une grille du mode infini doit avoir au moins ce nombre de mots possibles dans la base (sinon on la retire). */
         minWords: 1,
-        /** … sinon on la retire, au plus ce nombre de fois (chaque tirage parcourt la grille avec le dictionnaire). */
-        maxGridAttempts: 50,
         /** La révélation de fin reste affichée ce temps-là dans la partie, avant l'écran de résultats de Word Bomb. */
         revealMs: 30_000,
     },
@@ -43,10 +43,11 @@ export const CONFIG = {
     },
 
     grid: {
-        minVowels: 4,
-        maxVowels: 8,
-        /** Une même lettre au plus ce nombre de fois dans la grille. */
-        maxSameLetter: 3,
+        /** Selon le côté de la grille : nombre de voyelles, et nombre de fois au plus qu'une même lettre y apparaît. */
+        bySize: {
+            4: { minVowels: 4, maxVowels: 8, maxSameLetter: 3 },
+            5: { minVowels: 7, maxVowels: 12, maxSameLetter: 4 },
+        },
         /** La case bonus touche au moins ce nombre de voyelles, pour qu'elle serve à quelque chose. */
         bonusMinVowelNeighbors: 2,
         /** Dans une langue qui a des U, chaque Q tiré devient une case « Qu » (voir src/shared/qu.ts). */
@@ -55,5 +56,9 @@ export const CONFIG = {
         maxQuTiles: 1,
         /** Tirages au-delà desquels on garde la dernière grille même imparfaite. */
         maxAttempts: 10_000,
+        /** Case dorée obligatoire : au moins ce nombre de mots de la base passent par elle (sinon on retire la grille). */
+        minBonusWords: 10,
+        /** Grilles essayées au plus pour avoir assez de mots possibles ; au-delà, on garde la plus riche. */
+        maxSolveAttempts: 50,
     },
 } as const;

@@ -1,4 +1,5 @@
-import { GIVE_UP_INPUT, MIN_WORD_LENGTH, WORD_EVENT, type GridRushState, type GridRushView, type SubmitData, type WordResult } from "../../src/shared/protocol.ts";
+import { rulesOf, type GameRules } from "../../src/shared/options.ts";
+import { GIVE_UP_INPUT, WORD_EVENT, type GridRushState, type GridRushView, type SubmitData, type WordResult } from "../../src/shared/protocol.ts";
 import { letterCount, wordForms } from "../../src/shared/qu.ts";
 import { GameSounds } from "./audio/GameSounds.ts";
 import { SoundDirector } from "./audio/SoundDirector.ts";
@@ -108,6 +109,12 @@ export class GridRushClient {
         return this.wb.view?.words ?? [];
     }
 
+    /** Les règles de la partie (celles par défaut pour un état d'avant leur ajout). */
+    private get rules(): GameRules {
+        const state = this.wb.state;
+        return state?.rules ?? rulesOf(state?.mode ?? "classic");
+    }
+
     /** Le joueur est en lice dans la manche en cours. */
     private isPlaying(state: GridRushState): boolean {
         const me = this.me;
@@ -118,11 +125,16 @@ export class GridRushClient {
         const state = this.wb.state;
         if (!state || state.phase !== "playing" || !this.isPlaying(state)) return;
         this.attempt = null;
-        const forms = wordForms(path.map((cell) => state.grid[cell] ?? "")).filter((form) => letterCount(form) >= MIN_WORD_LENGTH);
+        const rules = this.rules;
+        const forms = wordForms(path.map((cell) => state.grid[cell] ?? "")).filter((form) => letterCount(form) >= rules.minLength);
         if (forms.length === 0) {
-            this.wordBar.result({ ok: false, word, reason: "tooShort", path });
+            this.wordBar.result({ ok: false, word, reason: "tooShort", path }, rules.minLength);
             // Un simple clic sur une case n'est pas une tentative : pas de son.
             if (path.length > 1) this.sounds.rejected();
+            return;
+        }
+        if (rules.bonusRequired && !path.includes(state.bonusCell)) {
+            this.showResult({ ok: false, word: forms[0]!, reason: "noBonus", path });
             return;
         }
         this.tryNext({ path, queue: forms, current: "", shown: forms[0]!, placed: null });
@@ -165,7 +177,7 @@ export class GridRushClient {
     }
 
     private showResult(result: WordResult): void {
-        this.wordBar.result(result);
+        this.wordBar.result(result, this.rules.minLength);
         this.grid.flash(result.path, result.ok);
         this.director.onResult(result);
     }
@@ -183,7 +195,7 @@ export class GridRushClient {
         const playing = this.isPlaying(state);
 
         this.header.render(state, me, now);
-        this.grid.setGrid(state.grid, state.bonusCell);
+        this.grid.setGrid(state.grid, state.bonusCell, this.rules);
         this.grid.setEnabled(phase === "playing" && playing);
         const infinite = state.mode === "infinite";
         this.words.render(this.myWords, infinite ? state.total : 0);
@@ -200,7 +212,7 @@ export class GridRushClient {
 
         switch (phase) {
             case "waiting":
-                this.message.waiting(state.mode);
+                this.message.waiting(state.mode, this.rules);
                 this.showPanel("message");
                 break;
             case "queue":

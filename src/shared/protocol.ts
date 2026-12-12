@@ -3,7 +3,7 @@
  * Uniquement des types et des constantes sans dépendance : le client l'importe aussi.
  */
 
-import type { GameMode } from "./options.ts";
+import type { GameMode, GameRules } from "./options.ts";
 
 /**
  * Phases d'une partie :
@@ -32,7 +32,7 @@ export type UnsupportedReason = "alphabet" | "dictionary";
 export interface FoundWord {
     word: string;
     points: number;
-    /** Le chemin passe par la case bonus. */
+    /** Le mot a rapporté le bonus de la case dorée (jamais quand elle est obligatoire). */
     bonus: boolean;
 }
 
@@ -142,6 +142,8 @@ export interface GridRushState {
     match: number;
     /** Mode de la partie en cours (ou de celle qui commencera, dans le lobby). */
     mode: GameMode;
+    /** Règles de cette même partie. */
+    rules: GameRules;
     phase: Phase;
     /** Phase unsupported : pourquoi. null sinon. */
     unsupported: UnsupportedReason | null;
@@ -151,7 +153,7 @@ export interface GridRushState {
     phaseEndsAt: number;
     /** Durée totale de la phase en cours (pour la barre de temps), 0 sans limite. */
     phaseMs: number;
-    /** 16 lettres, ligne par ligne. Vide hors des phases playing et recap. */
+    /** rules.gridSize² lettres, ligne par ligne. Vide hors des phases playing et recap. */
     grid: string[];
     /** Index de la case bonus dans `grid`, -1 sans grille. */
     bonusCell: number;
@@ -198,7 +200,8 @@ export interface SubmitData {
     path: number[];
 }
 
-export type RejectReason = "notAWord" | "alreadyFound" | "tooShort" | "badPath" | "notPlaying";
+/** noBonus : la case dorée est obligatoire et le chemin n'y passe pas. */
+export type RejectReason = "notAWord" | "alreadyFound" | "tooShort" | "noBonus" | "badPath" | "notPlaying";
 
 /** Évènement "word", envoyé au seul joueur qui a soumis le mot. */
 export type WordResult =
@@ -208,6 +211,4 @@ export type WordResult =
 export const WORD_EVENT = "word";
 /** Input wb.send du mode infini : le joueur abandonne. */
 export const GIVE_UP_INPUT = "giveup";
-export const GRID_SIZE = 4;
-export const MIN_WORD_LENGTH = 3;
 export const BONUS_POINTS = 3;

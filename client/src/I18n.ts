@@ -9,6 +9,8 @@ const FR = {
     rulesLetters: "{n} lettres",
     rulesLettersMore: "{n} lettres et +",
     rulesBonus: "Passer par la case dorée : +{n}",
+    rulesBonusRequired: "Case dorée obligatoire : chaque mot doit passer par elle.",
+    rulesMinLength: "Mots de {n} lettres minimum.",
     rulesElimination: "À la fin de chaque manche, le dernier est éliminé, jusqu'à ce qu'il n'en reste qu'un.",
     rulesDuel: "À 2 joueurs : chaque manche se gagne au score, le premier à {n} manches gagnées l'emporte.",
     rulesQu: "La case Qu vaut QU ou Q : QUI, CINQ, COQS.",
@@ -74,7 +76,8 @@ const FR = {
     reject: {
         notAWord: "pas dans le dictionnaire",
         alreadyFound: "déjà trouvé",
-        tooShort: "3 lettres minimum",
+        tooShort: "{n} lettres minimum",
+        noBonus: "doit passer par la case dorée",
         badPath: "chemin invalide",
         notPlaying: "manche terminée",
     } satisfies Record<RejectReason, string>,
@@ -91,6 +94,8 @@ const EN: Dictionary = {
     rulesLetters: "{n} letters",
     rulesLettersMore: "{n}+ letters",
     rulesBonus: "Go through the golden tile: +{n}",
+    rulesBonusRequired: "Golden tile required: every word must go through it.",
+    rulesMinLength: "Words of at least {n} letters.",
     rulesElimination: "At the end of each round the last player is eliminated, until only one remains.",
     rulesDuel: "With 2 players: the best score wins the round, first to {n} rounds wins.",
     rulesQu: "The Qu tile counts as QU or Q: QUIT, IRAQI.",
@@ -156,7 +161,8 @@ const EN: Dictionary = {
     reject: {
         notAWord: "not in the dictionary",
         alreadyFound: "already found",
-        tooShort: "3 letters minimum",
+        tooShort: "{n} letters minimum",
+        noBonus: "must use the golden tile",
         badPath: "invalid path",
         notPlaying: "round is over",
     },
@@ -173,7 +179,11 @@ export class I18n {
     }
 
     public t(key: TextKey, params: Record<string, string | number> = {}): string {
-        return this.dictionary[key].replace(/\{(\w+)\}/g, (match, name: string) => (name in params ? String(params[name]) : match));
+        return I18n.fill(this.dictionary[key], params);
+    }
+
+    private static fill(text: string, params: Record<string, string | number>): string {
+        return text.replace(/\{(\w+)\}/g, (match, name: string) => (name in params ? String(params[name]) : match));
     }
 
     /** « 1 pt », « 6 pts ». */
@@ -190,7 +200,8 @@ export class I18n {
         return this.t("round", { n: round });
     }
 
-    public reject(reason: RejectReason): string {
-        return this.dictionary.reject[reason];
+    /** Pourquoi un mot est refusé. `minLength` : nombre de lettres minimum de la partie. */
+    public reject(reason: RejectReason, minLength: number): string {
+        return I18n.fill(this.dictionary.reject[reason], { n: minLength });
     }
 }

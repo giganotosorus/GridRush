@@ -2,6 +2,7 @@ import type { HostedPlayer } from "@wordbombio/sdk";
 import type { Dictionaries } from "../../dict/Dictionaries.ts";
 import type { LetterStats } from "../../lang/LetterStats.ts";
 import { CONFIG } from "../../config.ts";
+import { rulesOf } from "../../shared/options.ts";
 import type { DuelPlayer, GridRushState, GridRushView, WordResult } from "../../shared/protocol.ts";
 import { Random } from "../../util/Random.ts";
 import { ClassicMatch } from "../ClassicMatch.ts";
@@ -81,7 +82,7 @@ export class RankedDuel implements MatchHost {
         this.random = Random.seeded(this.seed);
         const seatOf = (sid: string): RankedSeat | undefined => seats.find((seat) => seat.player.sid === sid);
         this.game = {
-            state: emptyState({ match: 0, language: seats[0].language }, "countdown", "ranked"),
+            state: emptyState({ match: 0, language: seats[0].language }, "countdown", "ranked", rulesOf("ranked")),
             language: seats[0].language,
             // Les joueurs du duel encore là ; les spectateurs de chaque salle n'en font pas partie.
             get players(): ReadonlyMap<string, HostedPlayer> {

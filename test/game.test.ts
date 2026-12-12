@@ -12,6 +12,7 @@ import { EliminationPolicy } from "../src/game/EliminationPolicy.ts";
 import { Tournament } from "../src/game/Tournament.ts";
 import { CONFIG } from "../src/config.ts";
 import { Random } from "../src/util/Random.ts";
+import { modeOf, rulesOf } from "../src/shared/options.ts";
 import { QU_TILE, wordForms } from "../src/shared/qu.ts";
 import type { FrequencyFile } from "../src/lang/frequency.types.ts";
 
@@ -41,13 +42,13 @@ test("barème", () => {
 });
 
 test("adjacence, diagonales comprises", () => {
-    assert.ok(Grid.adjacent(0, 1));
-    assert.ok(Grid.adjacent(0, 5));
-    assert.ok(!Grid.adjacent(3, 4), "fin de ligne → début de la suivante");
-    assert.ok(!Grid.adjacent(0, 2));
-    assert.ok(!Grid.adjacent(5, 5));
-    assert.deepEqual(Grid.neighbors(0), [1, 4, 5]);
-    assert.equal(Grid.neighbors(5).length, 8);
+    assert.ok(grid.adjacent(0, 1));
+    assert.ok(grid.adjacent(0, 5));
+    assert.ok(!grid.adjacent(3, 4), "fin de ligne → début de la suivante");
+    assert.ok(!grid.adjacent(0, 2));
+    assert.ok(!grid.adjacent(5, 5));
+    assert.deepEqual(grid.neighbors(0), [1, 4, 5]);
+    assert.equal(grid.neighbors(5).length, 8);
 });
 
 test("chemins", () => {
@@ -62,7 +63,7 @@ test("chemins", () => {
 });
 
 test("manche : mots acceptés, refusés, doublons, bonus", () => {
-    const round = new Round(1, grid, "en-US", ["a", "b"]);
+    const round = new Round(1, grid, "en-US", ["a", "b"], rulesOf("classic"));
     const submit = (sid: string, typed: string, pathCells: unknown, inDictionary = true) =>
         round.submit(sid, { typed, path: pathCells, inDictionary, at: 0 });
 
@@ -88,6 +89,42 @@ test("manche : mots acceptés, refusés, doublons, bonus", () => {
     assert.deepEqual(round.standings().map((s) => s.sid), ["a", "b"]);
 });
 
+test("règles : selon le mode et les options de l'hôte", () => {
+    assert.deepEqual(rulesOf("classic"), { gridSize: 4, minLength: 3, bonusRequired: false });
+    const options = { mode: "ranked", bonusRequired: true, noThreeLetters: true };
+    for (const mode of ["classic", "infinite"] as const) assert.deepEqual(rulesOf(mode, options), { gridSize: 4, minLength: 4, bonusRequired: true });
+    assert.deepEqual(rulesOf("classic5x5", options), { gridSize: 5, minLength: 4, bonusRequired: true });
+    const ranked = { gridSize: 4, minLength: 4, bonusRequired: false };
+    assert.deepEqual(rulesOf("ranked", options), ranked, "le ranked ignore les options");
+    assert.deepEqual(rulesOf("ranked", { bonusRequired: false, noThreeLetters: false }), ranked);
+    assert.equal(modeOf({ mode: "classic5x5" }), "classic5x5");
+    assert.equal(modeOf({ mode: "constructor" }), "classic");
+    assert.equal(modeOf(undefined), "classic");
+});
+
+test("manche : mots de 3 lettres interdits, case dorée obligatoire", () => {
+    const round = new Round(1, grid, "en-US", ["a"], { gridSize: 4, minLength: 4, bonusRequired: true });
+    const submit = (typed: string, pathCells: number[], inDictionary = true) => round.submit("a", { typed, path: pathCells, inDictionary, at: 0 });
+
+    const three = submit("CAR", [0, 1, 5]);
+    assert.equal(!three.ok && three.reason, "tooShort");
+    const without = submit("CATS", [0, 1, 2, 3]);
+    assert.equal(!without.ok && without.reason, "noBonus");
+    assert.deepEqual(submit("CARE", [0, 1, 5, 6]), { ok: true, word: "CARE", points: 6, bonus: false, path: [0, 1, 5, 6] }, "pas de +3");
+    assert.equal(round.scoreOf("a"), 6);
+});
+
+test("grille 5x5 : taille, adjacence, chemins", () => {
+    const big = new Grid([..."ABCDEFGHIJKLMNOPQRSTUVWXY"], 12);
+    assert.equal(big.size, 5);
+    assert.ok(big.adjacent(4, 8) && big.adjacent(0, 6));
+    assert.ok(!big.adjacent(4, 5), "fin de ligne → début de la suivante");
+    assert.equal(big.neighbors(12).length, 8);
+    assert.equal(big.wordFromPath([18, 24]), "SY");
+    assert.equal(big.wordFromPath([24, 25]), null, "hors grille");
+    assert.throws(() => new Grid([..."ABC"], 0));
+});
+
 test("case Qu : formes à essayer, dans l'ordre", () => {
     assert.deepEqual(wordForms([..."CAT"]), ["CAT"]);
     assert.deepEqual(wordForms(["C", "I", "N", QU_TILE]), ["CINQ", "CINQU"], "en fin de mot, Q seul d'abord");
@@ -101,7 +138,7 @@ test("case Qu : jugée en QU ou en Q, points selon les lettres", () => {
     //  O S E A
     //  ...
     const quGrid = new Grid(["C", "I", "N", QU_TILE, ..."OSEAXXXXXXXX"], 15);
-    const round = new Round(1, quGrid, "fr-FR", ["a"]);
+    const round = new Round(1, quGrid, "fr-FR", ["a"], rulesOf("classic"));
     const submit = (typed: string, pathCells: number[]) => round.submit("a", { typed, path: pathCells, inDictionary: true, at: 0 });
 
     assert.deepEqual(submit("CINQ", [0, 1, 2, 3]), { ok: true, word: "CINQ", points: 6, bonus: false, path: [0, 1, 2, 3] });
@@ -199,16 +236,19 @@ test("générateur : grilles équilibrées dans toutes les langues latines", () 
     for (const language of Object.keys(frequencies.languages)) {
         const stats = statsFor(language);
         if (!stats) continue;
-        const generator = new GridGenerator(stats, Random.seeded(42));
-        const rare = new Set(stats.rareLetters());
-        for (let i = 0; i < 200; i++) {
-            const g = generator.generate();
-            assert.ok(generator.isBalanced(g), `${language} : grille déséquilibrée ${g.letters.join("")}`);
-            const bonus = g.letterAt(g.bonusCell);
-            assert.ok(rare.has(bonus === QU_TILE ? "Q" : bonus), `${language} : ${bonus} n'est pas rare`);
-            if (stats.share("U") > 0) assert.ok(!g.letters.includes("Q"), `${language} : Q sans son U`);
-            assert.ok(g.letters.filter((l) => l === QU_TILE).length <= 1, `${language} : plusieurs cases Qu`);
-            assert.equal(g.letters.filter((l) => l === bonus).length, 1, `${language} : lettre bonus en double`);
+        for (const size of [4, 5] as const) {
+            const generator: GridGenerator = new GridGenerator(stats, Random.seeded(42), size);
+            const rare = new Set(stats.rareLetters());
+            for (let i = 0; i < 200; i++) {
+                const g = generator.generate();
+                assert.equal(g.cells, size * size);
+                assert.ok(generator.isBalanced(g), `${language} : grille déséquilibrée ${g.letters.join("")}`);
+                const bonus = g.letterAt(g.bonusCell);
+                assert.ok(rare.has(bonus === QU_TILE ? "Q" : bonus), `${language} : ${bonus} n'est pas rare`);
+                if (stats.share("U") > 0) assert.ok(!g.letters.includes("Q"), `${language} : Q sans son U`);
+                assert.ok(g.letters.filter((l) => l === QU_TILE).length <= 1, `${language} : plusieurs cases Qu`);
+                assert.equal(g.letters.filter((l) => l === bonus).length, 1, `${language} : lettre bonus en double`);
+            }
         }
     }
 });

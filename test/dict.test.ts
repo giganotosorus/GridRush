@@ -37,7 +37,19 @@ test("solveur : chemins voisins, chaque case une fois, case Qu = QU ou Q, 3 lett
         "QUI", "QI", "BUQUI", // la case Qu en QU et en Q
         "QUQU", // la case Qu deux fois → non
     ]);
-    assert.deepEqual(GridSolver.solve(grid, dictionary), ["BUQUI", "TREND", "CATS", "RATE", "CAR", "CAT", "QUI", "TAC"]);
+    assert.deepEqual(GridSolver.solve(grid, dictionary, { minLength: 3, bonusRequired: false }), ["BUQUI", "TREND", "CATS", "RATE", "CAR", "CAT", "QUI", "TAC"]);
+});
+
+test("solveur : sans les mots de 3 lettres, case dorée obligatoire, grille 5x5", () => {
+    const dictionary = WordList.from(["CAT", "CATS", "RATE", "TREND", "CAR"]);
+    const grid = new Grid(LETTERS, 5); // case dorée sur le R
+    assert.deepEqual(GridSolver.solve(grid, dictionary, { minLength: 4, bonusRequired: false }), ["TREND", "CATS", "RATE"]);
+    assert.deepEqual(GridSolver.solve(grid, dictionary, { minLength: 3, bonusRequired: true }), ["TREND", "RATE", "CAR"]);
+
+    //  C H A T S
+    //  X X X X E   (le reste en X)
+    const big = new Grid([..."CHATSXXXXE", ..."X".repeat(15)], 0);
+    assert.deepEqual(GridSolver.solve(big, WordList.from(["CHAT", "CHATS", "CHATSE", "SEX", "CHATE"]), { minLength: 3, bonusRequired: false }), ["CHATSE", "CHATE", "CHATS", "CHAT", "SEX"]);
 });
 
 class Store implements WordStore {

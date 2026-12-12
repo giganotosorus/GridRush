@@ -1,7 +1,7 @@
-import { BONUS_POINTS, MIN_WORD_LENGTH } from "../../../src/shared/protocol.ts";
+import { BONUS_POINTS } from "../../../src/shared/protocol.ts";
 import { Scoring } from "../../../src/game/Scoring.ts";
 import { CONFIG } from "../../../src/config.ts";
-import type { GameMode } from "../../../src/shared/options.ts";
+import { rulesOf, type GameMode, type GameRules } from "../../../src/shared/options.ts";
 import type { DuelRatings, RankedLadder, UnsupportedReason } from "../../../src/shared/protocol.ts";
 import type { I18n } from "../I18n.ts";
 import { h } from "../util/dom.ts";
@@ -22,6 +22,10 @@ export class MessageView extends Component<HTMLDivElement> {
     private readonly text = h("p", { class: "message-text" });
     private readonly big = h("div", { class: "message-big" });
     private readonly rules: HTMLElement;
+    /** La ligne du barème des mots de 3 lettres, cachée quand ils sont interdits. */
+    private readonly threeLetters: HTMLElement;
+    private readonly minLengthRule = h("p", { class: "rules-note" });
+    private readonly bonusRule = h("p", { class: "rules-bonus" });
     private readonly ladder: LadderView;
     private readonly versus: DuelIntroView;
     /** Règles propres à chaque mode, montrées selon le mode choisi. */
@@ -32,16 +36,18 @@ export class MessageView extends Component<HTMLDivElement> {
     constructor(i18n: I18n) {
         super(h("div", { class: "panel message" }));
         this.i18n = i18n;
-        this.rules = this.buildRules();
+        const rows = this.buildRows();
+        this.threeLetters = rows[0]!;
+        this.rules = this.buildRules(rows);
         this.ladder = new LadderView(i18n);
         this.versus = new DuelIntroView(i18n);
         this.el.append(this.title, this.versus.el, this.big, this.text, this.ladder.el, this.rules);
     }
 
-    public waiting(mode: GameMode = "classic"): void {
+    public waiting(mode: GameMode = "classic", rules: GameRules = rulesOf(mode)): void {
         const text = mode === "infinite" ? "waitingInfiniteText" : mode === "ranked" ? "waitingRankedText" : "waitingText";
         this.set(this.i18n.t("waitingTitle"), this.i18n.t(text), "", true);
-        this.showRules(mode);
+        this.showRules(mode, rules);
     }
 
     /**
@@ -64,8 +70,12 @@ export class MessageView extends Component<HTMLDivElement> {
         this.versus.show(true);
     }
 
-    private showRules(mode: GameMode): void {
-        for (const rule of this.classicRules) rule.hidden = mode !== "classic";
+    private showRules(mode: GameMode, rules: GameRules): void {
+        this.threeLetters.hidden = rules.minLength > 3;
+        this.minLengthRule.hidden = rules.minLength <= 3;
+        this.minLengthRule.textContent = this.i18n.t("rulesMinLength", { n: rules.minLength });
+        this.bonusRule.textContent = rules.bonusRequired ? this.i18n.t("rulesBonusRequired") : this.i18n.t("rulesBonus", { n: BONUS_POINTS });
+        for (const rule of this.classicRules) rule.hidden = mode !== "classic" && mode !== "classic5x5";
         for (const rule of this.infiniteRules) rule.hidden = mode !== "infinite";
         for (const rule of this.rankedRules) rule.hidden = mode !== "ranked";
     }
@@ -93,12 +103,17 @@ export class MessageView extends Component<HTMLDivElement> {
         this.versus.show(false);
     }
 
-    private buildRules(): HTMLElement {
+    /** Les lignes du barème, de la plus courte longueur à la plus longue. */
+    private buildRows(): HTMLElement[] {
         const t = this.i18n;
-        const rows = RULE_LENGTHS.map((length, i) => {
+        return RULE_LENGTHS.map((length, i) => {
             const label = i === RULE_LENGTHS.length - 1 ? t.t("rulesLettersMore", { n: length }) : t.t("rulesLetters", { n: length });
             return h("li", {}, h("span", { text: label }), h("b", { text: t.points(Scoring.pointsFor(length, false)) }));
         });
+    }
+
+    private buildRules(rows: readonly HTMLElement[]): HTMLElement {
+        const t = this.i18n;
         this.classicRules.push(
             h("p", { class: "rules-elim", text: t.t("rulesElimination") }),
             h("p", { class: "rules-note", text: t.t("rulesDuel", { n: CONFIG.duelWins }) }),
@@ -109,8 +124,9 @@ export class MessageView extends Component<HTMLDivElement> {
             "div",
             { class: "rules" },
             h("h3", { text: t.t("rulesPoints") }),
-            h("ul", { class: "rules-table", attrs: { "data-min": String(MIN_WORD_LENGTH) } }, ...rows),
-            h("p", { class: "rules-bonus", text: t.t("rulesBonus", { n: BONUS_POINTS }) }),
+            h("ul", { class: "rules-table" }, ...rows),
+            this.minLengthRule,
+            this.bonusRule,
             h("p", { class: "rules-note", text: t.t("rulesQu") }),
             ...this.classicRules,
             ...this.infiniteRules,

@@ -1,37 +1,39 @@
-import { GRID_SIZE } from "../shared/protocol.ts";
 import { wordForms } from "../shared/qu.ts";
 
 /** Une grille carrée de lettres et sa case bonus. Immuable. Une case peut porter « QU » (voir shared/qu.ts). */
 export class Grid {
-    public static readonly SIZE = GRID_SIZE;
-    public static readonly CELLS = GRID_SIZE * GRID_SIZE;
-
+    /** Côté de la grille (4 ou 5). */
+    public readonly size: number;
+    /** Nombre de cases. */
+    public readonly cells: number;
     public readonly letters: readonly string[];
     public readonly bonusCell: number;
 
     constructor(letters: readonly string[], bonusCell: number) {
-        if (letters.length !== Grid.CELLS) throw new Error(`Une grille a ${Grid.CELLS} cases, pas ${letters.length}`);
-        if (!Grid.isCell(bonusCell)) throw new Error(`Case bonus hors grille : ${bonusCell}`);
+        this.cells = letters.length;
+        this.size = Math.sqrt(letters.length);
+        if (this.size !== 4 && this.size !== 5) throw new Error(`Une grille a 16 ou 25 cases, pas ${letters.length}`);
+        if (!this.isCell(bonusCell)) throw new Error(`Case bonus hors grille : ${bonusCell}`);
         this.letters = Object.freeze([...letters]);
         this.bonusCell = bonusCell;
     }
 
-    public static isCell(index: unknown): index is number {
-        return Number.isInteger(index) && (index as number) >= 0 && (index as number) < Grid.CELLS;
+    public isCell(index: unknown): index is number {
+        return Number.isInteger(index) && (index as number) >= 0 && (index as number) < this.cells;
     }
 
     /** Deux cases se touchent, diagonales comprises. */
-    public static adjacent(a: number, b: number): boolean {
+    public adjacent(a: number, b: number): boolean {
         if (a === b) return false;
-        const dr = Math.abs(Math.floor(a / Grid.SIZE) - Math.floor(b / Grid.SIZE));
-        const dc = Math.abs((a % Grid.SIZE) - (b % Grid.SIZE));
+        const dr = Math.abs(Math.floor(a / this.size) - Math.floor(b / this.size));
+        const dc = Math.abs((a % this.size) - (b % this.size));
         return dr <= 1 && dc <= 1;
     }
 
     /** Les cases qui touchent `index`. */
-    public static neighbors(index: number): number[] {
+    public neighbors(index: number): number[] {
         const out: number[] = [];
-        for (let other = 0; other < Grid.CELLS; other++) if (Grid.adjacent(index, other)) out.push(other);
+        for (let other = 0; other < this.cells; other++) if (this.adjacent(index, other)) out.push(other);
         return out;
     }
 
@@ -55,13 +57,13 @@ export class Grid {
     }
 
     private tilesFromPath(path: unknown): string[] | null {
-        if (!Array.isArray(path) || path.length === 0 || path.length > Grid.CELLS) return null;
+        if (!Array.isArray(path) || path.length === 0 || path.length > this.cells) return null;
         const seen = new Set<number>();
         const tiles: string[] = [];
         let previous = -1;
         for (const cell of path) {
-            if (!Grid.isCell(cell) || seen.has(cell)) return null;
-            if (previous !== -1 && !Grid.adjacent(previous, cell)) return null;
+            if (!this.isCell(cell) || seen.has(cell)) return null;
+            if (previous !== -1 && !this.adjacent(previous, cell)) return null;
             seen.add(cell);
             tiles.push(this.letters[cell]!);
             previous = cell;

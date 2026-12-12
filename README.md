@@ -1,6 +1,6 @@
 # GridRush
 
-Mode de jeu Word Bomb (application « Game mode », client dessiné) : une grille de 4x4 lettres, tous les joueurs ont la même, et on relie des lettres voisines pour former des mots du dictionnaire de la salle. À la fin de chaque manche, le dernier est éliminé, jusqu'à ce qu'il n'en reste qu'un.
+Mode de jeu Word Bomb (application « Game mode », client dessiné) : une grille de 4x4 lettres (ou 5x5), tous les joueurs ont la même, et on relie des lettres voisines pour former des mots du dictionnaire de la salle. À la fin de chaque manche, le dernier est éliminé, jusqu'à ce qu'il n'en reste qu'un.
 
 ## Lancer
 
@@ -9,7 +9,7 @@ Mode de jeu Word Bomb (application « Game mode », client dessiné) : une grill
 3. `npm install`, puis :
    - `npm start` : construit le client et lance l'application.
    - `npm run dev` : pareil, mais avec `.env.dev` au lieu de `.env`, et le client est reconstruit et renvoyé aux salles ouvertes à chaque sauvegarde (voir « Développement »).
-4. Dans une salle Word Bomb, l'hôte choisit le mode App, puis GridRush, et l'option **Mode** : Classique (par défaut), Infini ou Ranked.
+4. Dans une salle Word Bomb, l'hôte choisit le mode App, puis GridRush, et règle les options : **Mode** (Classique par défaut, 5x5, Infini ou Ranked), **Case dorée obligatoire** et **Interdire les mots de 3 lettres** (voir « Options »).
 
 Autres commandes : `npm test`, `npm run typecheck`, `npm run freq` (voir plus bas).
 
@@ -26,7 +26,7 @@ Autres commandes : `npm test`, `npm run typecheck`, `npm run freq` (voir plus ba
 
 ## Règles
 
-Trois modes, au choix de l'hôte dans les réglages de la salle (option « Mode », `src/shared/options.ts`) : classique, infini et ranked. Le barème et le tracé sont les mêmes.
+Quatre modes, au choix de l'hôte dans les réglages de la salle (option « Mode », `src/shared/options.ts`) : classique, 5x5, infini et ranked. Le barème et le tracé sont les mêmes.
 
 | Lettres | Points |
 |---|---|
@@ -42,13 +42,29 @@ Trois modes, au choix de l'hôte dans les réglages de la salle (option « Mode 
 - Case dorée : +3 si le chemin passe par elle (la même lettre ailleurs ne donne rien). Sa lettre est tirée dans le quart le plus rare de l'alphabet et n'apparaît qu'une fois dans la grille.
 - Si plusieurs joueurs trouvent le même mot, chacun marque.
 - Case « Qu » : dans une langue qui a des U, un Q est toujours collé à son U sur la même case. Elle vaut QU ou Q seul, n'importe où dans le mot (QUI, CINQ, COQS) : le client fait juger les formes une par une (en fin de mot, Q seul d'abord, puisqu'aucun mot ne finit par QU), et la première acceptée compte ; une forme déjà placée est sautée, si bien qu'en retraçant le chemin après QUI on peut placer QI. Les points et le minimum de 3 lettres comptent les lettres du mot accepté (QUE = 3 lettres sur 2 cases).
-- Une manche : 3 s de compte à rebours, 90 s de jeu, 15 s de récap. Le score repart de 0 à chaque manche.
+- Une manche : 3 s de compte à rebours, 60 s de jeu (90 s en 5x5), 15 s de récap. Le score repart de 0 à chaque manche.
 - Le dernier de la manche est éliminé ; en cas d'égalité à la dernière place, personne ne l'est. Les éliminés regardent la suite.
 - Un joueur qui quitte ou passe spectateur en cours de partie abandonne. S'il ne reste qu'un joueur, il gagne tout de suite.
 - Seul au départ : une manche, puis fin.
 - À deux au départ (duel) : les points ne se cumulent pas d'une manche à l'autre. Le meilleur score de la manche la gagne (égalité : elle ne compte pour personne) ; le premier à 2 manches gagnées l'emporte (`CONFIG.duelWins`). Le duel final d'une partie à 3 ou plus reste en une manche.
 - Un joueur qui arrive en cours de partie regarde jusqu'à la suivante.
 - Langues : seulement celles à alphabet latin. Ailleurs, le client affiche « Langue non prise en charge ».
+
+### Options
+
+| Option | Par défaut | Classique, 5x5, infini | Ranked |
+|---|---|---|---|
+| Case dorée obligatoire | non | au choix de l'hôte | jamais |
+| Interdire les mots de 3 lettres | non | au choix de l'hôte | toujours |
+
+- Case dorée obligatoire : un mot qui ne passe pas par elle est refusé, et elle ne rapporte plus de +3. La grille est retirée tant que moins de 10 mots de la base passent par la case dorée (`CONFIG.grid.minBonusWords`), au plus 50 fois : au-delà, on garde la plus riche. Dans une langue absente de la base, le classique et le 5x5 gardent le tirage ordinaire. En infini, seuls les mots qui passent par elle sont à trouver.
+- Mots de 3 lettres interdits : 4 lettres minimum, aussi pour les mots possibles du mode infini.
+- Le SDK montre toutes les options dans tous les modes : en ranked elles apparaissent mais ne changent rien.
+- Les règles d'une partie (`state.rules`) sont fixées à son lancement.
+
+### Mode 5x5
+
+Le mode classique sur une grille de 25 cases, avec des manches de 90 s (`CONFIG.roundMs5x5`).
 
 ### Mode infini
 
@@ -65,7 +81,7 @@ Un mode interne à GridRush, sans rapport avec le ranked de Word Bomb : pas de c
 
 - Un seul joueur par salle (l'option fixe Minimum to start et Maximum seats à 1). Lancer la partie le met dans une file d'attente (« Recherche d'un adversaire… », avec le temps d'attente), qui affiche son élo, son rang, ses victoires et défaites, et le top 10 du classement (lui en dessous s'il n'y est pas). Le classement se met à jour pendant l'attente quand un duel finit ailleurs.
 - La file est en mémoire, partagée par toutes les salles du process : un joueur est apparié au premier qui attend dans la même langue de salle, avec un autre compte que le sien.
-- Puis c'est le duel classique (premier à `CONFIG.duelWins` manches gagnées), joué par un `RankedDuel` qui couvre les deux salles : mêmes grilles pour les deux, tirées d'une seed (dans le journal, `[ranked <seed>]`), mêmes minuteurs. L'adversaire apparaît dans chaque salle comme s'il y était : scores en direct, récaps avec les mots et scores de chacun, classement final avec les manches gagnées.
+- Puis c'est le duel classique, en 4x4 et sans mots de 3 lettres (premier à `CONFIG.duelWins` manches gagnées), joué par un `RankedDuel` qui couvre les deux salles : mêmes grilles pour les deux, tirées d'une seed (dans le journal, `[ranked <seed>]`), mêmes minuteurs. L'adversaire apparaît dans chaque salle comme s'il y était : scores en direct, récaps avec les mots et scores de chacun, classement final avec les manches gagnées.
 - Quitter la salle, passer spectateur ou arrêter la partie, c'est abandonner : l'autre gagne tout de suite. Quitter la file annule la partie de la salle.
 - Fin : dans la salle du gagnant, il gagne ; dans celle du perdant, son joueur est classé avec `outcome: "loss"` (personne ne gagne dans sa salle). Un vieux serveur de jeu ignore `outcome` et l'afficherait gagnant.
 - Élo par compte Word Bomb : 1000 au départ, K = 32 (`CONFIG.ranked`). Il bouge à la fin de chaque duel qui a un gagnant ; un abandon compte comme une défaite. Est classé qui a fini au moins un duel ; à élo égal, même rang. Les élos sont dans un fichier JSON (`RANKED_RATINGS_PATH`, par défaut `data/ranked-ratings.json`, ignoré par git), réécrit après chaque duel. Un fichier illisible au démarrage n'est jamais écrasé : les élos ne sont alors plus enregistrés.
@@ -73,7 +89,7 @@ Un mode interne à GridRush, sans rapport avec le ranked de Word Bomb : pas de c
 
 ## Statistiques des joueurs
 
-Une base SQLite à part (`STATS_DB_PATH`, par défaut `data/player-stats.db`, ignorée par git), créée au premier lancement. Tout y est par compte Word Bomb (`userId`) et par langue de la partie (celle de la salle, sans casse : `fr-FR` = `fr-fr`), dans les trois modes :
+Une base SQLite à part (`STATS_DB_PATH`, par défaut `data/player-stats.db`, ignorée par git), créée au premier lancement. Tout y est par compte Word Bomb (`userId`) et par langue de la partie (celle de la salle, sans casse : `fr-FR` = `fr-fr`), dans tous les modes :
 
 | Table | Contenu |
 |---|---|
@@ -95,7 +111,7 @@ Une base SQLite à part (`STATS_DB_PATH`, par défaut `data/player-stats.db`, ig
 Une base SQLite qui vit hors du projet, avec la structure de celle de GigaBot-WB (`words`, `lang`, `word_lang`, `word_cat`), lue avec better-sqlite3. Son chemin est `WORDS_DB_PATH` dans `.env` (absolu, ou relatif à la racine du projet).
 
 - Mode infini : les mots de la langue de la salle sont lus une fois (environ 200 ms pour 400 000 mots), puis gardés en mémoire, triés.
-- Dans les deux modes, chaque verdict du serveur Word Bomb corrige la base, dans la langue du joueur : un mot accepté absent est ajouté (sans ses accents s'il n'a été accepté que sans eux), un mot refusé présent est retiré de la langue (avec ses catégories dans cette langue ; un mot qui n'appartient plus à rien disparaît de `words`). Une langue absente de la table `lang` n'est jamais créée.
+- Dans tous les modes, chaque verdict du serveur Word Bomb corrige la base, dans la langue du joueur : un mot accepté absent est ajouté (sans ses accents s'il n'a été accepté que sans eux), un mot refusé présent est retiré de la langue (avec ses catégories dans cette langue ; un mot qui n'appartient plus à rien disparaît de `words`). Une langue absente de la table `lang` n'est jamais créée.
 - Ce qu'un autre process change dans la base n'apparaît dans la mémoire de GridRush qu'au redémarrage.
 
 ## Sons
@@ -122,7 +138,7 @@ Les sons suivent le volume de jeu de Word Bomb (`wb.volume`). Le bouton haut-par
 
 - Langue présente dans ce fichier : lettres tirées selon leur fréquence. Seules sont gardées les lettres latines qui pèsent au moins 0,05 % des occurrences, pour écarter le bruit (kanas dans le dico anglais, W en français…).
 - Langue absente : tirage uniforme parmi les lettres de `bot.words.info`. Pour choisir la lettre bonus, la rareté est estimée une fois par `bot.words.count` (environ 26 appels) et gardée dans `data/estimated-frequencies.json`.
-- Une grille est retirée tant qu'elle n'a pas entre 4 et 8 voyelles, qu'elle a plus de 3 fois une même lettre, plus d'une case Qu, ou une case bonus qui touche moins de 2 voyelles.
+- Une grille est retirée tant qu'elle n'a pas entre 4 et 8 voyelles (7 à 12 en 5x5), qu'elle a plus de 3 fois une même lettre (4 en 5x5), plus d'une case Qu, ou une case bonus qui touche moins de 2 voyelles.
 
 Tous les réglages sont dans `src/config.ts`.
 
@@ -134,10 +150,10 @@ src/
   config.ts                durées et règles de génération
   shared/protocol.ts       état public, vue privée et évènements, partagés avec le client
   shared/qu.ts             la case Qu et les formes d'un mot, partagées avec le client
-  shared/options.ts        l'option « Mode » de l'hôte, partagée avec le client
+  shared/options.ts        les options de l'hôte et les règles qui en découlent, partagées avec le client
   game/GridRushGame.ts     une salle : choix du mode, minuteurs, fin de partie, apprentissage de la base
   game/Match.ts            une partie (classe de base) et ce que la salle lui fournit
-  game/ClassicMatch.ts     mode classique : manches, récaps, éliminations, duel
+  game/ClassicMatch.ts     modes classique et 5x5 : manches, récaps, éliminations, duel
   game/InfiniteMatch.ts    mode infini : une grille, abandons, révélation
   game/ranked/             mode ranked : file d'attente commune (RankedQueue), duel entre deux salles (RankedDuel), côté salle (RankedMatch), élo (Elo, RatingStore)
   game/Tournament.ts       joueurs en lice, sortis, classement final
@@ -149,7 +165,7 @@ src/
   grid/Grid.ts             grille, voisinage, validation d'un chemin
   grid/GridGenerator.ts    tirage équilibré
   lang/                    fréquences des lettres par langue
-  dict/                    base de mots (better-sqlite3), dictionnaires en mémoire, solveur de grille
+  dict/                    base de mots (better-sqlite3), dictionnaires en mémoire, solveur de grille, choix d'une grille assez riche
 client/
   public/                  index.html, style.css
   src/GridRushClient.ts    contrôleur : wb → vues
