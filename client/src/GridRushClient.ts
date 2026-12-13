@@ -206,7 +206,9 @@ export class GridRushClient {
 
         const inMatch = phase === "countdown" || phase === "playing" || phase === "recap";
         const myOut = me === null ? undefined : state.out.find((out) => out.sid === me);
-        const banner = myOut?.reason === "gaveUp" ? "gaveUpBanner" : myOut ? "eliminatedBanner" : "spectatorBanner";
+        // Assis mais pas en lice, sans avoir été éliminé : arrivé (ou revenu) trop tard pour cette partie.
+        const watching = this.wb.me?.spectating === false ? "waitingBanner" : "spectatorBanner";
+        const banner = myOut?.reason === "gaveUp" ? "gaveUpBanner" : myOut?.reason === "eliminated" ? "eliminatedBanner" : watching;
         this.banner.textContent = inMatch && !playing ? this.i18n.t(banner) : "";
         this.banner.hidden = this.banner.textContent === "";
 

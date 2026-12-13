@@ -47,7 +47,7 @@ Quatre modes, au choix de l'hôte dans les réglages de la salle (option « Mode
 - Un joueur qui quitte ou passe spectateur en cours de partie abandonne. S'il ne reste qu'un joueur, il gagne tout de suite.
 - Seul au départ : une manche, puis fin.
 - À deux au départ (duel) : les points ne se cumulent pas d'une manche à l'autre. Le meilleur score de la manche la gagne (égalité : elle ne compte pour personne) ; le premier à 2 manches gagnées l'emporte (`CONFIG.duelWins`). Le duel final d'une partie à 3 ou plus reste en une manche.
-- Un joueur qui arrive en cours de partie regarde jusqu'à la suivante.
+- Rejoindre en cours de partie (le bouton « Rejoindre » est à Word Bomb, le SDK ne permet pas de le désactiver) : on entre tout de suite, à zéro, avec le temps qui reste, jusqu'à la fin de la manche 1. Un solo devient alors un duel, et un duel une partie à éliminations ; si le nouveau venu repart avant la fin de la manche 1, la partie reprend son format d'avant, comme s'il n'était pas venu. Ensuite, on regarde jusqu'à la partie suivante. Un joueur parti ou passé spectateur peut revenir dans les mêmes conditions, sans ses mots ; un éliminé ne revient pas.
 - Langues : seulement celles à alphabet latin. Ailleurs, le client affiche « Langue non prise en charge ».
 
 ### Options
@@ -71,6 +71,7 @@ Le mode classique sur une grille de 25 cases, avec des manches de 90 s (`CONFIG.
 - Une seule grille, sans limite de temps (le chrono affiche le temps écoulé). Chacun voit, pour tout le monde, ses mots sur le nombre de mots possibles (X / N).
 - Les mots possibles sont ceux de la base de mots que l'on peut tracer sur la grille (`GridSolver`). Un mot accepté qui n'y était pas devient possible (N augmente) ; un mot possible refusé par le serveur ne l'est plus (N baisse).
 - La partie s'arrête dès qu'un joueur a placé tous les mots possibles, ou quand plus personne ne cherche : chacun peut abandonner (bouton « Abandonner », deux clics), et partir ou passer spectateur compte comme un abandon. Un joueur qui a abandonné reste classé avec ses mots.
+- On peut rejoindre à tout moment avant la révélation, sur la même grille, à zéro. Un joueur parti ou passé spectateur peut revenir, sans ses mots ; après le bouton « Abandonner », non.
 - À la fin, tous les mots sont révélés, groupés par longueur, avec qui les a trouvés (les autres en pointillés).
 - Classement au nombre de mots, puis aux points, puis au premier arrivé à son score. Le nombre de mots est le score envoyé à Word Bomb.
 - Pas de base pour la langue de la salle (ou pas de base du tout) : « Mode infini indisponible », le classique marche toujours.
@@ -82,6 +83,7 @@ Un mode interne à GridRush, sans rapport avec le ranked de Word Bomb : pas de c
 - Un seul joueur par salle (l'option fixe Minimum to start et Maximum seats à 1). Lancer la partie le met dans une file d'attente (« Recherche d'un adversaire… », avec le temps d'attente), qui affiche son élo, son rang, ses victoires et défaites, et le top 10 du classement (lui en dessous s'il n'y est pas). Le classement se met à jour pendant l'attente quand un duel finit ailleurs.
 - La file est en mémoire, partagée par toutes les salles du process : un joueur est apparié au premier qui attend dans la même langue de salle, avec un autre compte que le sien.
 - Puis c'est le duel classique, en 4x4 et sans mots de 3 lettres (premier à `CONFIG.duelWins` manches gagnées), joué par un `RankedDuel` qui couvre les deux salles : mêmes grilles pour les deux, tirées d'une seed (dans le journal, `[ranked <seed>]`), mêmes minuteurs. L'adversaire apparaît dans chaque salle comme s'il y était : scores en direct, récaps avec les mots et scores de chacun, classement final avec les manches gagnées.
+- Personne ne rejoint un duel en cours : on regarde.
 - Quitter la salle, passer spectateur ou arrêter la partie, c'est abandonner : l'autre gagne tout de suite. Quitter la file annule la partie de la salle.
 - Fin : dans la salle du gagnant, il gagne ; dans celle du perdant, son joueur est classé avec `outcome: "loss"` (personne ne gagne dans sa salle). Un vieux serveur de jeu ignore `outcome` et l'afficherait gagnant.
 - Élo par compte Word Bomb : 1000 au départ, K = 32 (`CONFIG.ranked`). Il bouge à la fin de chaque duel qui a un gagnant ; un abandon compte comme une défaite. Est classé qui a fini au moins un duel ; à élo égal, même rang. Les élos sont dans un fichier JSON (`RANKED_RATINGS_PATH`, par défaut `data/ranked-ratings.json`, ignoré par git), réécrit après chaque duel. Un fichier illisible au démarrage n'est jamais écrasé : les élos ne sont alors plus enregistrés.
@@ -98,7 +100,7 @@ Une base SQLite à part (`STATS_DB_PATH`, par défaut `data/player-stats.db`, ig
 | `opponents` | pour chaque autre compte croisé : parties jouées ensemble, et gagnées par le joueur |
 | `placed_words` | chaque mot placé et combien de fois, toutes parties confondues |
 
-- Une partie compte quand elle finit (`game.end`), pour chacun de ceux qui l'ont commencée, y compris ceux qui sont partis ou ont abandonné en route (jouée, perdue). Les spectateurs et les arrivées en cours de partie ne comptent pas. Une partie arrêtée par la salle, annulée ou une file ranked quittée ne compte pas.
+- Une partie compte quand elle finit (`game.end`), pour chacun de ceux qui l'ont jouée, y compris ceux qui sont partis ou ont abandonné en route (jouée, perdue). Les arrivées en cours de partie comptent aussi, sauf celles reparties avant la fin de la manche 1 (classique et 5x5). Les spectateurs ne comptent pas. Une partie arrêtée par la salle, annulée ou une file ranked quittée ne compte pas.
 - Gagnée : le gagnant de la partie (`state.winner`), et seulement contre au moins un autre compte : une partie solo est jouée, pas gagnée. Deux sessions d'un même compte n'en font qu'une.
 - Mots : chaque mot accepté compte, un même mot placé dans deux manches compte deux fois. Le total d'un mot pour tous les joueurs : `PlayerStats.wordTotal`.
 - Ranked : le duel est enregistré une fois, par le `RankedDuel`, avec les deux joueurs (chacun a l'autre pour adversaire, même dans une autre salle).

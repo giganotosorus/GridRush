@@ -2,7 +2,7 @@ import type { HostedGame, HostedPlayer } from "@wordbombio/sdk";
 import type { Dictionaries } from "../dict/Dictionaries.ts";
 import type { LetterStats } from "../lang/LetterStats.ts";
 import type { MODE_OPTIONS, GameMode, GameRules } from "../shared/options.ts";
-import type { GridRushState, GridRushView, Phase, WordResult } from "../shared/protocol.ts";
+import type { GridRushState, GridRushView, OutPlayer, Phase, WordResult } from "../shared/protocol.ts";
 import type { Random } from "../util/Random.ts";
 import type { Submission } from "./Round.ts";
 
@@ -30,6 +30,8 @@ export interface MatchHost {
      * outcome "loss" : personne ne gagne dans cette salle (ranked : le joueur de la salle a perdu contre l'autre).
      */
     end(ranking: readonly string[], scores?: Record<string, number>, outcome?: "loss"): void;
+    /** Un joueur entré en cours de partie est reparti sans laisser de trace : il ne compte pas dans les statistiques. Appelé avant end. */
+    forget(sid: string): void;
     /** Un mot accepté, pour les statistiques. Appelé avant que la partie puisse finir (end) à cause de lui. */
     placed(sid: string, word: string): void;
     nameOf(sid: string): string;
@@ -73,6 +75,8 @@ export function emptyState(game: Pick<Game, "match" | "language">, phase: Phase,
  */
 export abstract class Match {
     protected readonly host: MatchHost;
+    /** Compte (userId) des joueurs partis, par session : qui revient dans la salle y a une nouvelle session. */
+    private readonly departed = new Map<string, string>();
 
     constructor(host: MatchHost) {
         this.host = host;
@@ -98,11 +102,29 @@ export abstract class Match {
     /** Un joueur quitte la salle ou passe spectateur. */
     public abstract drop(player: HostedPlayer): void;
 
+    /**
+     * Un joueur arrive en cours de partie, ou redevient joueur après avoir été spectateur (bouton « Rejoindre » de Word Bomb,
+     * que le SDK ne permet pas de désactiver). Renvoie true s'il entre dans la partie ; sinon il regarde (le cas du ranked).
+     */
+    public admit(_player: HostedPlayer): boolean {
+        return false;
+    }
+
     /** Un input envoyé par un client avec wb.send. Ignoré par défaut. */
     public input(_player: HostedPlayer, _name: string, _data: unknown): void {}
 
     /** La salle arrête ou ferme la partie (game.stop, close) : rien par défaut, le ranked prévient l'adversaire. */
     public dispose(): void {}
+
+    /** Retient le compte d'un joueur qui part, pour le reconnaître s'il revient. */
+    protected rememberDeparture(player: HostedPlayer): void {
+        this.departed.set(player.sid, player.userId);
+    }
+
+    /** Les sorties de ce joueur déjà dans state.out, même sous une session d'avant. */
+    protected formerExits(player: HostedPlayer): OutPlayer[] {
+        return this.state.out.filter((out) => out.sid === player.sid || this.departed.get(out.sid) === player.userId);
+    }
 
     /** Les mots placés par un joueur, dans sa vue privée. */
     protected setView(sid: string, words: GridRushView["words"]): void {

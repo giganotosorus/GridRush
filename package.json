@@ -15,7 +15,7 @@
     "test": "node --test \"test/**/*.test.ts\""
   },
   "dependencies": {
-    "@wordbombio/sdk": "^5.0.1",
+    "@wordbombio/sdk": "^5.3.0",
     "better-sqlite3": "^13.2.0"
   },
   "devDependencies": {

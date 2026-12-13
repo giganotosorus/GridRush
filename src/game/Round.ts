@@ -47,6 +47,11 @@ export class Round {
         return this.players.has(sid);
     }
 
+    /** Un joueur entre en pleine manche, sans aucun mot. */
+    public enter(sid: string): void {
+        this.players.set(sid, new PlayerRound(sid));
+    }
+
     public remove(sid: string): void {
         this.players.delete(sid);
     }

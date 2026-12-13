@@ -22,6 +22,8 @@ export class ClassicMatch extends Match {
     private round: Round | null = null;
     /** La grille de la prochaine manche, tirée pendant le compte à rebours (gardée secrète jusque-là). */
     private nextGrid: Grid | null = null;
+    /** Ceux qui sont entrés après le lancement (pas ceux qui reviennent). */
+    private readonly latecomers = new Set<string>();
 
     constructor(host: MatchHost, options: { firstCountdownMs?: number } = {}) {
         super(host);
@@ -47,10 +49,42 @@ export class ClassicMatch extends Match {
         return result;
     }
 
+    /** Les entrées sont ouvertes jusqu'à la fin de la manche 1, avant toute élimination. */
+    private get open(): boolean {
+        return this.state.round === 1 && (this.state.phase === "countdown" || this.state.phase === "playing");
+    }
+
+    /** Le joueur entre tout de suite, à zéro, avec le temps qui reste. Un solo devient un duel, un duel une partie à éliminations. */
+    public override admit(player: HostedPlayer): boolean {
+        const tournament = this.tournament;
+        const sid = player.sid;
+        if (!tournament || !this.open || tournament.isAlive(sid)) return false;
+        const former = this.formerExits(player).map((out) => out.sid);
+        if (former.length === 0) this.latecomers.add(sid);
+        tournament.enter(sid, former);
+        this.round?.enter(sid);
+        this.state.alive = tournament.alive;
+        this.state.out = tournament.out;
+        this.state.duelWins = tournament.duelWins;
+        this.state.scores[sid] = 0;
+        this.state.wordCounts[sid] = 0;
+        this.setView(sid, []);
+        this.host.log(`${player.name} ${former.length > 0 ? "revient" : "entre"} en cours de partie (${tournament.alive.length} en lice)`);
+        return true;
+    }
+
     public drop(player: HostedPlayer): void {
         const tournament = this.tournament;
         if (!tournament?.isAlive(player.sid)) return;
-        tournament.leave(player.sid, player.name);
+        if (this.open && this.latecomers.delete(player.sid)) {
+            // Entré puis reparti avant la fin de la manche 1 : le solo ou le duel des autres reprend son format.
+            tournament.forget(player.sid);
+            this.host.forget(player.sid);
+            this.state.duelWins = tournament.duelWins;
+        } else {
+            tournament.leave(player.sid, player.name);
+            this.rememberDeparture(player);
+        }
         this.round?.remove(player.sid);
         delete this.state.scores[player.sid];
         delete this.state.wordCounts[player.sid];

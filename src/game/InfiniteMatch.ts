@@ -24,7 +24,7 @@ export class InfiniteMatch extends Match {
     /** La grille, tirée pendant le compte à rebours (gardée secrète jusque-là), et ses mots possibles. */
     private nextGrid: Grid | null = null;
     private readonly solutions = new Set<string>();
-    /** Tous ceux qui ont commencé la partie. */
+    /** Tous ceux qui ont joué la partie, arrivés en cours de route compris. */
     private participants: string[] = [];
     /** Ceux qui cherchent encore (state.alive). */
     private readonly searching = new Set<string>();
@@ -79,8 +79,39 @@ export class InfiniteMatch extends Match {
         this.stopSearching(player.sid, "gaveUp");
     }
 
+    /**
+     * On entre à tout moment avant la révélation, sur la même grille, à zéro. Un joueur parti qui revient perd ses mots
+     * d'avant ; un abandon par le bouton est définitif (ce joueur-là reste classé avec ses mots).
+     */
+    public override admit(player: HostedPlayer): boolean {
+        const sid = player.sid;
+        if (this.state.phase !== "countdown" && this.state.phase !== "playing") return false;
+        if (this.searching.has(sid)) return false;
+        const exits = this.formerExits(player);
+        if (exits.some((out) => out.reason === "gaveUp")) return false;
+
+        const former = exits.map((out) => out.sid);
+        this.out = this.out.filter((out) => !former.includes(out.sid));
+        this.participants = [...this.participants.filter((other) => !former.includes(other)), sid];
+        for (const old of former) {
+            this.round?.remove(old);
+            delete this.state.scores[old];
+            delete this.state.wordCounts[old];
+        }
+        this.searching.add(sid);
+        this.round?.enter(sid);
+        this.state.alive = [...this.searching];
+        this.state.out = [...this.out];
+        this.state.scores[sid] = 0;
+        this.state.wordCounts[sid] = 0;
+        this.setView(sid, []);
+        this.host.log(`${player.name} ${former.length > 0 ? "revient" : "entre"} en cours de partie (${this.searching.size} cherche(nt))`);
+        return true;
+    }
+
     public drop(player: HostedPlayer): void {
         if (this.state.phase === "over") return;
+        this.rememberDeparture(player);
         this.stopSearching(player.sid, "left");
     }
 

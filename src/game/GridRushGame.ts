@@ -99,12 +99,20 @@ export class GridRushGame implements MatchHost {
         this.state.names[player.sid] = player.name;
         const view = this.game.view(player.sid);
         view.words ??= [];
+        this.admit(player);
     }
 
-    /** Un joueur en lice qui passe spectateur abandonne, comme s'il était parti. */
+    /** Fait entrer un joueur dans la partie en cours, si son mode et son moment le permettent. */
+    private admit(player: HostedPlayer): void {
+        if (player.spectating || !this.match?.admit(player)) return;
+        this.tally?.join(player.sid, player);
+    }
+
+    /** Un joueur en lice qui passe spectateur abandonne, comme s'il était parti ; un spectateur qui veut jouer est un arrivant. */
     private onChange(player: HostedPlayer, previous: HostedPlayer): void {
         this.state.names[player.sid] = player.name;
         if (player.spectating && !previous.spectating) this.match?.drop(player);
+        else if (!player.spectating && previous.spectating) this.admit(player);
     }
 
     private async onStart(): Promise<void> {
@@ -132,6 +140,8 @@ export class GridRushGame implements MatchHost {
         if (resuming) {
             this.tally = this.resumedTally(mode);
             this.match.resume();
+            // Ceux qui sont arrivés pendant l'absence du process.
+            for (const player of this.game.players.values()) this.admit(player);
             return;
         }
         const players = [...this.game.players.values()].filter((player) => !player.spectating);
@@ -224,6 +234,10 @@ export class GridRushGame implements MatchHost {
     }
 
     // ───────────────────────── Statistiques ─────────────────────────
+
+    public forget(sid: string): void {
+        this.tally?.forget(sid);
+    }
 
     public placed(sid: string, word: string): void {
         this.tally?.placed(sid, word);

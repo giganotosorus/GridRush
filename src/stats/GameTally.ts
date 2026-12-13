@@ -31,12 +31,19 @@ export class GameTally {
         this.language = language;
     }
 
-    /** Un joueur qui commence la partie. */
+    /** Un joueur qui commence la partie, ou y entre en cours de route. */
     public join(sid: string, player: TalliedPlayer): void {
         this.accounts.set(sid, player.userId);
         const known = this.players.get(player.userId);
         if (known) known.name = player.name;
         else this.players.set(player.userId, { name: player.name, words: new Map() });
+    }
+
+    /** Retire une session, et son compte s'il n'en a pas d'autre dans la partie. */
+    public forget(sid: string): void {
+        const userId = this.accounts.get(sid);
+        this.accounts.delete(sid);
+        if (userId !== undefined && ![...this.accounts.values()].includes(userId)) this.players.delete(userId);
     }
 
     /** Un mot accepté. Ignoré pour une session qui n'a pas commencé la partie. */

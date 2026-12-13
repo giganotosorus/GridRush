@@ -219,6 +219,9 @@ export class RankedDuel implements MatchHost {
         if (state.duel) state.duel.after = this.standings();
     }
 
+    /** Personne n'entre dans un duel en cours : rien à oublier. */
+    public forget(): void {}
+
     public placed(sid: string, word: string): void {
         this.tally.placed(sid, word);
     }

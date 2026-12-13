@@ -10,16 +10,15 @@ export interface RoundResult {
 
 /**
  * La progression d'une partie : qui est encore en lice, qui est sorti et quand.
+ * Le format (solo, duel, éliminations) dépend du nombre de joueurs de la partie, et suit donc les arrivées (enter).
  * Seul en démarrant, un joueur joue une manche et la partie s'arrête.
  * À deux en démarrant (duel), chaque manche se gagne au score de la manche (les points ne se cumulent pas) :
  * le premier à CONFIG.duelWins manches gagnées l'emporte, une manche à égalité est attribuée au hasard.
  */
 export class Tournament {
     private readonly aliveSet: Set<string>;
-    private readonly outList: OutPlayer[];
+    private outList: OutPlayer[];
     private roundNumber: number;
-    private readonly solo: boolean;
-    public readonly duel: boolean;
     /** Manches gagnées, par joueur. */
     private readonly winsMap: Map<string, number>;
 
@@ -27,10 +26,20 @@ export class Tournament {
         this.aliveSet = new Set(players);
         this.outList = [...out];
         this.roundNumber = round;
-        const started = this.aliveSet.size + this.outList.length;
-        this.solo = started === 1;
-        this.duel = started === 2;
         this.winsMap = new Map(Object.entries(wins));
+    }
+
+    /** Joueurs de la partie, en lice ou sortis. */
+    private get size(): number {
+        return this.aliveSet.size + this.outList.length;
+    }
+
+    private get solo(): boolean {
+        return this.size === 1;
+    }
+
+    public get duel(): boolean {
+        return this.size === 2;
     }
 
     /** Manches à gagner pour remporter un duel, 0 hors duel. */
@@ -84,6 +93,17 @@ export class Tournament {
 
     public nextRound(): number {
         return ++this.roundNumber;
+    }
+
+    /** Un joueur entre en cours de partie. S'il revient, ses sorties d'avant (`former`) sont effacées. */
+    public enter(sid: string, former: readonly string[] = []): void {
+        this.outList = this.outList.filter((out) => !former.includes(out.sid));
+        this.aliveSet.add(sid);
+    }
+
+    /** Retire un joueur comme s'il n'était jamais entré. */
+    public forget(sid: string): void {
+        this.aliveSet.delete(sid);
     }
 
     public eliminate(sid: string, name: string): void {

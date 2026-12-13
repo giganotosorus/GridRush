@@ -133,6 +133,14 @@ class FakeGame {
         await this.fire("leave", { player });
     }
 
+    /** Passe spectateur, ou redevient joueur (bouton « Rejoindre »). */
+    async spectate(sid: string, spectating: boolean): Promise<void> {
+        const previous = this.players.get(sid)!;
+        const player = { ...previous, spectating };
+        this.players.set(sid, player);
+        await this.fire("change", { player, previous });
+    }
+
     async start(): Promise<void> {
         this.match++;
         this.started = true;
@@ -1010,6 +1018,166 @@ test("ranked : un compte contre lui-même (dev) ne change pas son élo", async (
     assert.equal(first.state.winner, "s1");
     assert.equal(ratings.get("sam"), null);
     assert.deepEqual(first.state.duel!.after, first.state.duel!.before, "récap d'élo : rien n'a bougé");
+});
+
+// ───────────────────────── Rejoindre en cours de partie ─────────────────────────
+
+test("rejoindre : entrée à zéro pendant la manche 1, fermée dès son récap", async () => {
+    const game = setup(["a", "b", "c"]);
+    await game.join("s", "S", true);
+    await flush();
+    await game.start();
+    await game.join("d", "D");
+    assert.deepEqual(game.state.alive, ["a", "b", "c", "d"], "entre pendant le compte à rebours");
+    game.advance(CONFIG.countdownMs);
+
+    await game.spectate("s", false);
+    assert.deepEqual(game.state.alive, ["a", "b", "c", "d", "s"], "un spectateur clique sur Rejoindre en pleine manche");
+    assert.equal(game.state.scores["s"], 0);
+    assert.equal((await game.submit("s", PATHS[0]!)).ok, true);
+    assert.equal((await game.submit("d", PATHS[0]!)).ok, true);
+
+    game.advance(CONFIG.roundMs);
+    assert.equal(game.state.recap!.players.length, 5);
+    const eliminated = game.state.out[0]!.sid;
+    await game.join("e", "E");
+    await game.spectate(eliminated, true);
+    await game.spectate(eliminated, false);
+    game.advance(CONFIG.recapMs);
+    await game.join("f", "F");
+    game.advance(CONFIG.countdownMs);
+    await game.join("g", "G");
+    assert.equal(game.state.alive.length, 4);
+    for (const sid of ["e", "f", "g", eliminated]) assert.ok(!game.state.alive.includes(sid), `${sid} regarde`);
+    const late = await game.submit("g", PATHS[0]!);
+    assert.equal(!late.ok && late.reason, "notPlaying");
+});
+
+test("rejoindre : le solo devient un duel, le duel une partie à éliminations, et l'inverse si l'arrivant repart", async () => {
+    const playerStats = new PlayerStats(":memory:");
+    const game = setup(["a"], { playerStats });
+    await flush();
+    await game.start();
+    game.advance(CONFIG.countdownMs);
+    assert.equal(game.state.duelWins, 0);
+    await game.join("b", "B");
+    assert.equal(game.state.duelWins, CONFIG.duelWins);
+    await game.join("c", "C");
+    assert.equal(game.state.duelWins, 0);
+
+    await game.leave("c");
+    assert.equal(game.state.duelWins, CONFIG.duelWins);
+    await game.leave("b");
+    assert.equal(game.state.phase, "playing", "le solo continue, sans victoire par abandon");
+    assert.deepEqual(game.state.alive, ["a"]);
+    assert.deepEqual(game.state.out, []);
+    game.advance(CONFIG.roundMs + CONFIG.recapMs);
+    await flush();
+    assert.deepEqual(game.ended, [["a"]]);
+    assert.equal(playerStats.player("a", "fr-FR")!.wins, 0, "une partie solo n'est pas gagnée");
+    assert.equal(playerStats.player("b", "fr-FR"), null, "l'arrivant reparti n'a pas joué");
+});
+
+test("rejoindre : un solo devenu duel se joue jusqu'au bout et compte pour les deux", async () => {
+    const playerStats = new PlayerStats(":memory:");
+    const game = setup(["a"], { playerStats });
+    await flush();
+    await game.start();
+    game.advance(CONFIG.countdownMs);
+    await game.join("b", "B");
+    for (let round = 1; round <= CONFIG.duelWins; round++) {
+        await game.submit("b", PATHS[0]!);
+        game.advance(CONFIG.roundMs);
+        assert.deepEqual(game.state.wins, { b: round });
+        game.advance(CONFIG.recapMs + CONFIG.countdownMs);
+    }
+    await flush();
+    assert.deepEqual(game.ended, [["b", "a"]]);
+    assert.equal(playerStats.player("b", "fr-FR")!.wins, 1);
+    assert.equal(playerStats.player("a", "fr-FR")!.games, 1);
+});
+
+test("rejoindre : un joueur parti revient à zéro, même sous une autre session", async () => {
+    const game = setup(["a", "b", "c"]);
+    await flush();
+    await game.start();
+    game.advance(CONFIG.countdownMs);
+    await game.submit("b", PATHS[0]!);
+    await game.spectate("b", true);
+    assert.equal(game.state.out.length, 1);
+    await game.spectate("b", false);
+    assert.deepEqual(game.state.out, []);
+    assert.equal(game.state.scores["b"], 0);
+    assert.deepEqual(game.view("b").words, []);
+    assert.equal((await game.submit("b", PATHS[0]!)).ok, true, "son ancien mot est de nouveau à placer");
+
+    await game.leave("c");
+    await game.join("c2", "C", false, "c");
+    assert.deepEqual(game.state.alive, ["a", "b", "c2"]);
+    assert.deepEqual(game.state.out, [], "l'ancienne session ne reste pas dans les sortis");
+});
+
+test("rejoindre : en infini à tout moment, à zéro ; un abandon au bouton est définitif", async () => {
+    const game = setup(["a", "b", "c"], { mode: "infinite", store: new MemoryStore({ "fr-FR": manyWords() }) });
+    await flush();
+    await game.start();
+    game.advance(CONFIG.countdownMs + 5 * CONFIG.roundMs);
+    await game.join("d", "D");
+    assert.deepEqual(game.state.alive, ["a", "b", "c", "d"]);
+    assert.equal((await game.submit("d", PATHS[0]!)).ok, true);
+
+    // d part et revient sous une autre session : ses mots sont perdus, et il n'apparaît qu'une fois.
+    await game.leave("d");
+    await game.join("d2", "D", false, "d");
+    assert.deepEqual(game.state.wordCounts, { a: 0, b: 0, c: 0, d2: 0 });
+    assert.deepEqual(game.state.out, []);
+
+    // b abandonne : passer spectateur, ou quitter la salle, puis revenir n'y change rien.
+    await game.submit("b", PATHS[0]!);
+    await game.input("b", GIVE_UP_INPUT);
+    await game.spectate("b", true);
+    await game.spectate("b", false);
+    await game.leave("b");
+    await game.join("b2", "B", false, "b");
+    assert.deepEqual(game.state.alive, ["a", "c", "d2"]);
+    assert.equal(game.state.wordCounts["b"], 1);
+
+    for (const sid of ["a", "c", "d2"]) await game.input(sid, GIVE_UP_INPUT);
+    assert.deepEqual(game.state.reveal!.players.map((player) => player.sid).sort(), ["a", "b", "c", "d2"]);
+    await game.join("e", "E");
+    assert.deepEqual(game.state.alive, [], "fermé pendant la révélation");
+});
+
+test("rejoindre : ceux arrivés pendant un redémarrage du process entrent à la reprise", async () => {
+    const game = setup([]);
+    for (const sid of ["a", "b", "c"]) await game.join(sid, sid.toUpperCase());
+    await flush();
+    await game.start();
+    game.advance(CONFIG.countdownMs);
+    await game.submit("a", PATHS[0]!);
+
+    const resumed = setup([]);
+    resumed.resumed = true;
+    resumed.started = true;
+    resumed.match = game.match;
+    resumed.state = structuredClone(game.state);
+    for (const sid of ["a", "b", "c", "d"]) await resumed.join(sid, sid.toUpperCase());
+    resumed.view("a", structuredClone(game.view("a")));
+    await resumed.fire("start", {});
+    assert.deepEqual(resumed.state.alive, ["a", "b", "c", "d"]);
+    assert.equal(resumed.view("a").words.length, 1, "a garde ses mots");
+    assert.equal((await resumed.submit("d", PATHS[0]!)).ok, true);
+});
+
+test("rejoindre : personne n'entre dans un duel ranked ni dans la file", async () => {
+    const { scheduler, room1, room2 } = await rankedRooms();
+    await room1.start();
+    await room1.join("x", "X");
+    assert.deepEqual(room1.state.alive, ["a"]);
+    await room2.start();
+    scheduler.advance(CONFIG.ranked.introMs);
+    await room1.join("y", "Y");
+    assert.deepEqual([...room1.state.alive].sort(), ["a", "b"]);
 });
 
 // ───────────────────────── Statistiques des joueurs ─────────────────────────
