@@ -85,7 +85,7 @@ export class Round {
         // Obligatoire, la case dorée ne rapporte rien de plus : tous les mots l'auraient.
         const bonus = throughBonus && !this.rules.bonusRequired;
         const points = Scoring.pointsFor(length, bonus);
-        player.add({ word, points, bonus }, submission.at);
+        player.add({ word, points, bonus, at: submission.at });
         return { ok: true, word, points, bonus, path };
     }
 

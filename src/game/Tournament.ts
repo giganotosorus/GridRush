@@ -1,11 +1,12 @@
 import { CONFIG } from "../config.ts";
-import type { OutPlayer } from "../shared/protocol.ts";
+import type { OutPlayer, Tie } from "../shared/protocol.ts";
 import type { Random } from "../util/Random.ts";
+import { TieBreaker, type TimedScore } from "./TieBreaker.ts";
 
-/** Une manche de duel jouée : son gagnant, et s'il a été tiré au sort parmi des ex æquo. */
+/** Une manche de duel jouée : son gagnant, et comment il a été départagé s'il y avait égalité. */
 export interface RoundResult {
     winner: string;
-    tie: boolean;
+    tie: Tie;
 }
 
 /**
@@ -13,7 +14,7 @@ export interface RoundResult {
  * Le format (solo, duel, éliminations) dépend du nombre de joueurs de la partie, et suit donc les arrivées (enter).
  * Seul en démarrant, un joueur joue une manche et la partie s'arrête.
  * À deux en démarrant (duel), chaque manche se gagne au score de la manche (les points ne se cumulent pas) :
- * le premier à CONFIG.duelWins manches gagnées l'emporte, une manche à égalité est attribuée au hasard.
+ * le premier à CONFIG.duelWins manches gagnées l'emporte, à égalité, la manche va au plus rapide (voir TieBreaker).
  */
 export class Tournament {
     private readonly aliveSet: Set<string>;
@@ -49,16 +50,14 @@ export class Tournament {
 
     /**
      * Enregistre une manche de duel terminée : le meilleur score de la manche la gagne.
-     * À égalité en tête, le gagnant est tiré au sort (sinon deux joueurs qui ne marquent rien
-     * feraient durer le duel à l'infini). Renvoie le gagnant de la manche, ou null sans joueur.
+     * À égalité, le premier à avoir atteint ce score, ou un tiré au sort si personne n'a marqué
+     * (sinon deux joueurs qui ne marquent rien feraient durer le duel à l'infini). Renvoie le gagnant de la manche, ou null sans joueur.
      */
-    public addRound(scores: ReadonlyArray<{ sid: string; score: number }>, random: Random): RoundResult | null {
+    public addRound(scores: readonly TimedScore[], random: Random): RoundResult | null {
         if (scores.length === 0) return null;
-        const best = Math.max(...scores.map((player) => player.score));
-        const top = scores.filter((player) => player.score === best);
-        const winner = random.pick(top).sid;
+        const { sid: winner, tie } = new TieBreaker(random).best(scores);
         this.winsMap.set(winner, this.winsOf(winner) + 1);
-        return { winner, tie: top.length > 1 };
+        return { winner, tie };
     }
 
     public winsOf(sid: string): number {

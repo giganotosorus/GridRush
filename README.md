@@ -43,10 +43,10 @@ Quatre modes, au choix de l'hôte dans les réglages de la salle (option « Mode
 - Si plusieurs joueurs trouvent le même mot, chacun marque.
 - Case « Qu » : dans une langue qui a des U, un Q est toujours collé à son U sur la même case. Elle vaut QU ou Q seul, n'importe où dans le mot (QUI, CINQ, COQS) : le client fait juger les formes une par une (en fin de mot, Q seul d'abord, puisqu'aucun mot ne finit par QU), et la première acceptée compte ; une forme déjà placée est sautée, si bien qu'en retraçant le chemin après QUI on peut placer QI. Les points et le minimum de 3 lettres comptent les lettres du mot accepté (QUE = 3 lettres sur 2 cases).
 - Une manche : 3 s de compte à rebours, 60 s de jeu (90 s en 5x5), 15 s de récap. Le score repart de 0 à chaque manche.
-- Le dernier de la manche est éliminé ; en cas d'égalité à la dernière place, personne ne l'est. Les éliminés regardent la suite.
+- Le dernier de la manche est éliminé ; en cas d'égalité à la dernière place, c'est le plus lent à avoir atteint ce score (le moment de son dernier mot accepté). Si les ex æquo n'ont rien marqué, l'éliminé est tiré au sort (`TieBreaker`). Les éliminés regardent la suite.
 - Un joueur qui quitte ou passe spectateur en cours de partie abandonne. S'il ne reste qu'un joueur, il gagne tout de suite.
 - Seul au départ : une manche, puis fin.
-- À deux au départ (duel) : les points ne se cumulent pas d'une manche à l'autre. Le meilleur score de la manche la gagne (égalité : elle ne compte pour personne) ; le premier à 2 manches gagnées l'emporte (`CONFIG.duelWins`). Le duel final d'une partie à 3 ou plus reste en une manche.
+- À deux au départ (duel) : les points ne se cumulent pas d'une manche à l'autre. Le meilleur score de la manche la gagne (égalité : elle va au premier à avoir atteint ce score, ou au sort à 0 partout) ; le premier à 2 manches gagnées l'emporte (`CONFIG.duelWins`). Le duel final d'une partie à 3 ou plus reste en une manche.
 - Rejoindre en cours de partie (le bouton « Rejoindre » est à Word Bomb, le SDK ne permet pas de le désactiver) : on entre tout de suite, à zéro, avec le temps qui reste, jusqu'à la fin de la manche 1. Un solo devient alors un duel, et un duel une partie à éliminations ; si le nouveau venu repart avant la fin de la manche 1, la partie reprend son format d'avant, comme s'il n'était pas venu. Ensuite, on regarde jusqu'à la partie suivante. Un joueur parti ou passé spectateur peut revenir dans les mêmes conditions, sans ses mots ; un éliminé ne revient pas.
 - Langues : seulement celles à alphabet latin. Ailleurs, le client affiche « Langue non prise en charge ».
 
@@ -162,6 +162,7 @@ src/
   game/Round.ts            une manche : jugement des mots, classement
   game/PlayerRound.ts      les mots d'un joueur dans une manche
   game/EliminationPolicy.ts qui est éliminé
+  game/TieBreaker.ts       départage des égalités : au temps, ou au sort sans aucun point
   game/Scoring.ts          barème
   stats/                   statistiques des joueurs : décompte d'une partie (GameTally), base SQLite (PlayerStats)
   grid/Grid.ts             grille, voisinage, validation d'un chemin

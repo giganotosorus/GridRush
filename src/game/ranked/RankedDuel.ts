@@ -120,7 +120,8 @@ export class RankedDuel implements MatchHost {
 
     public submit(player: HostedPlayer, submission: Submission): WordResult {
         if (this.finished) return { ok: false, word: submission.typed, reason: "notPlaying", path: [] };
-        return this.run(() => this.match.submit(player, submission));
+        // Une seule horloge pour les deux salles : le temps départage les égalités.
+        return this.run(() => this.match.submit(player, { ...submission, at: this.scheduler.now() }));
     }
 
     /** Un joueur quitte sa salle, y passe spectateur, ou sa salle arrête la partie : il abandonne. */

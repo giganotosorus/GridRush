@@ -34,7 +34,17 @@ export interface FoundWord {
     points: number;
     /** Le mot a rapporté le bonus de la case dorée (jamais quand elle est obligatoire). */
     bonus: boolean;
+    /** Moment où il a été accepté, pour départager les égalités même après un redémarrage (absent d'un état d'avant cet ajout). */
+    at?: number;
 }
+
+/**
+ * Comment une égalité a été départagée :
+ * - speed : au temps, le premier à avoir atteint le score passe devant ;
+ * - draw  : au sort, personne n'ayant marqué (ou score atteint au même instant).
+ * null : pas d'égalité.
+ */
+export type Tie = "speed" | "draw" | null;
 
 export interface RecapPlayer {
     sid: string;
@@ -51,8 +61,8 @@ export interface RoundRecap {
     round: number;
     /** Joueurs encore en lice pendant la manche, du meilleur score au moins bon. */
     players: RecapPlayer[];
-    /** Égalité à la dernière place (en duel : en tête) : l'éliminé (en duel : le gagnant de la manche) a été tiré au sort. */
-    tie: boolean;
+    /** Égalité à la dernière place (en duel : en tête) : comment l'éliminé (en duel : le gagnant de la manche) a été départagé. */
+    tie: Tie;
     /** Duel pas encore joué : personne n'a assez de manches gagnées, personne n'est éliminé. */
     noElimination: boolean;
     /** Duel : le gagnant de la manche. null hors duel. */

@@ -153,19 +153,23 @@ test("case Qu : jugée en QU ou en Q, points selon les lettres", () => {
     assert.equal(quea.ok, true, "Q seul au milieu");
 });
 
-test("élimination : le dernier, tiré au sort parmi les ex æquo", () => {
+/** Un joueur à ce score, atteint à ce moment. */
+const timed = (sid: string, score: number, scoredAt = 0) => ({ sid, score, scoredAt });
+
+test("élimination : le dernier, à égalité le plus lent, au sort sans aucun point", () => {
     const policy = new EliminationPolicy(Random.seeded(1));
-    assert.deepEqual(policy.decide([{ sid: "a", score: 10 }, { sid: "b", score: 3 }, { sid: "c", score: 5 }]), { eliminated: ["b"], tie: false });
+    assert.deepEqual(policy.decide([timed("a", 10, 9), timed("b", 3, 1), timed("c", 5, 2)]), { eliminated: ["b"], tie: null });
+    assert.deepEqual(policy.decide([timed("a", 10, 9), timed("b", 3, 4), timed("c", 3, 7), timed("d", 3, 5)]), { eliminated: ["c"], tie: "speed" });
     const drawn = new Set<string>();
     for (let i = 0; i < 50; i++) {
-        const decision = policy.decide([{ sid: "a", score: 10 }, { sid: "b", score: 3 }, { sid: "c", score: 3 }]);
-        assert.equal(decision.tie, true);
+        const decision = policy.decide([timed("a", 10, 9), timed("b", 0), timed("c", 0)]);
+        assert.equal(decision.tie, "draw");
         assert.equal(decision.eliminated.length, 1);
         drawn.add(decision.eliminated[0]!);
     }
     assert.deepEqual([...drawn].sort(), ["b", "c"], "seuls les derniers sont tirés, chacun peut l'être");
-    assert.equal(policy.decide([{ sid: "a", score: 0 }, { sid: "b", score: 0 }]).eliminated.length, 1, "tous à zéro : un éliminé quand même");
-    assert.deepEqual(policy.decide([{ sid: "a", score: 0 }]), { eliminated: [], tie: false });
+    assert.equal(policy.decide([timed("a", 0), timed("b", 0)]).eliminated.length, 1, "tous à zéro : un éliminé quand même");
+    assert.deepEqual(policy.decide([timed("a", 0)]), { eliminated: [], tie: null });
 });
 
 test("tournoi : élimination jusqu'au dernier, classement final", () => {
@@ -192,21 +196,23 @@ test("tournoi : abandons et partie solo", () => {
     assert.equal(duel.duelWins, CONFIG.duelWins);
     duel.nextRound();
     const random = Random.seeded(1);
-    assert.deepEqual(duel.addRound([{ sid: "a", score: 5 }, { sid: "b", score: 8 }], random), { winner: "b", tie: false });
+    assert.deepEqual(duel.addRound([timed("a", 5), timed("b", 8)], random), { winner: "b", tie: null });
     assert.equal(duel.duelChampion, null);
     duel.nextRound();
-    assert.deepEqual(duel.addRound([{ sid: "a", score: 10 }, { sid: "b", score: 1 }], random), { winner: "a", tie: false });
+    assert.deepEqual(duel.addRound([timed("a", 10), timed("b", 1)], random), { winner: "a", tie: null });
     assert.deepEqual(duel.wins, { b: 1, a: 1 });
     assert.equal(duel.duelChampion, null);
     duel.nextRound();
-    duel.addRound([{ sid: "a", score: 1 }, { sid: "b", score: 30 }], random);
+    duel.addRound([timed("a", 1), timed("b", 30)], random);
     assert.equal(duel.duelChampion, "b");
     assert.equal(new Tournament(["a", "b", "c"]).duel, false);
 
     const tied = new Tournament(["a", "b"]);
     tied.nextRound();
-    const draw = tied.addRound([{ sid: "a", score: 4 }, { sid: "b", score: 4 }], random)!;
-    assert.equal(draw.tie, true, "égalité : la manche est tirée au sort");
+    const draw = tied.addRound([timed("a", 0), timed("b", 0)], random)!;
+    assert.equal(draw.tie, "draw", "0 partout : la manche est tirée au sort");
+    assert.deepEqual(new Tournament(["a", "b"]).addRound([timed("a", 4, 20), timed("b", 4, 10)], random), { winner: "b", tie: "speed" });
+    assert.equal(new Tournament(["a", "b"]).addRound([timed("a", 4, 10), timed("b", 4, 10)], random)!.tie, "draw", "même instant");
     assert.equal(tied.winsOf(draw.winner), 1);
 
     const solo = new Tournament(["a"]);

@@ -175,11 +175,12 @@ export class ClassicMatch extends Match {
         state.alive = tournament.alive;
         state.out = tournament.out;
         state.winner = tournament.isDecided(true) ? tournament.winner : null;
+        const tie = decision.tie === null ? "" : decision.tie === "speed" ? " (égalité, départagée au temps)" : " (égalité, tirage au sort)";
         this.host.log(
             `fin de manche ${round.number} : ` +
-                (decision.roundWinner ? `${this.host.nameOf(decision.roundWinner)} gagne la manche${decision.tie ? " (égalité, tirage au sort)" : ""}, ` : "") +
+                (decision.roundWinner ? `${this.host.nameOf(decision.roundWinner)} gagne la manche${tie}, ` : "") +
                 `${decision.eliminated.map((sid) => this.host.nameOf(sid)).join(", ") || "personne"} éliminé` +
-                (decision.tie && !tournament.duel ? " (égalité, tirage au sort)" : ""),
+                (tournament.duel ? "" : tie),
         );
 
         this.host.schedule(CONFIG.recapMs, () => this.afterRecap());
@@ -191,14 +192,15 @@ export class ClassicMatch extends Match {
     }
 
     /**
-     * Hors duel : le dernier de la manche sort (égalité : tiré au sort parmi les derniers).
-     * En duel : le meilleur score gagne la manche (égalité : tirée au sort),
+     * Hors duel : le dernier de la manche sort (égalité : le plus lent à atteindre ce score).
+     * En duel : le meilleur score gagne la manche (égalité : le plus rapide à l'atteindre),
      * et l'autre sort quand le gagnant atteint le nombre de manches à gagner.
+     * Dans les deux cas, tirage au sort si les ex æquo n'ont rien marqué (TieBreaker).
      */
     private decideElimination(tournament: Tournament, standings: readonly Standing[]): EliminationDecision & { roundWinner: string | null } {
         if (!tournament.duel) return { ...new EliminationPolicy(this.host.random).decide(standings), roundWinner: null };
         const round = tournament.addRound(standings, this.host.random);
-        if (round === null) return { eliminated: [], tie: false, roundWinner: null };
+        if (round === null) return { eliminated: [], tie: null, roundWinner: null };
         const champion = tournament.duelChampion;
         const eliminated = champion === null ? [] : standings.map((standing) => standing.sid).filter((sid) => sid !== champion);
         return { eliminated, tie: round.tie, roundWinner: round.winner };

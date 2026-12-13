@@ -334,7 +334,7 @@ test("partie complète : manches, élimination du dernier, gagnant", async () =>
     const eliminatedTry = await game.submit("c", PATHS[0]!);
     assert.equal(!eliminatedTry.ok && eliminatedTry.reason, "notPlaying", "un éliminé ne joue plus");
     game.advance(CONFIG.roundMs);
-    assert.equal(game.state.recap!.tie, true);
+    assert.equal(game.state.recap!.tie, "draw");
     const drawn = game.state.recap!.players.filter((p) => p.eliminated).map((p) => p.sid);
     assert.equal(drawn.length, 1, "un seul éliminé au tirage au sort");
     assert.ok(["a", "b"].includes(drawn[0]!));
@@ -355,7 +355,7 @@ test("égalité à zéro à chaque manche : la partie finit quand même", async 
     await game.start();
     for (let round = 1; round <= 3; round++) {
         game.advance(CONFIG.countdownMs + CONFIG.roundMs);
-        assert.equal(game.state.recap!.tie, true);
+        assert.equal(game.state.recap!.tie, "draw");
         assert.equal(game.state.alive.length, 4 - round, "un éliminé par manche");
         game.advance(CONFIG.recapMs);
     }
@@ -439,7 +439,7 @@ test("duel : manche à égalité, son gagnant est tiré au sort", async () => {
     await game.start();
     game.advance(CONFIG.countdownMs + CONFIG.roundMs);
     const recap = game.state.recap!;
-    assert.equal(recap.tie, true);
+    assert.equal(recap.tie, "draw");
     assert.ok(recap.roundWinner === "a" || recap.roundWinner === "b");
     assert.deepEqual(game.state.wins, { [recap.roundWinner!]: 1 });
     assert.equal(game.state.winner, null);
@@ -449,10 +449,60 @@ test("duel : manche à égalité, son gagnant est tiré au sort", async () => {
         game.advance(CONFIG.recapMs + CONFIG.countdownMs);
         assert.equal(game.state.round, round);
         game.advance(CONFIG.roundMs);
-        assert.equal(game.state.recap!.tie, true);
+        assert.equal(game.state.recap!.tie, "draw");
     }
     assert.ok(game.state.winner === "a" || game.state.winner === "b");
     assert.equal(game.state.wins[game.state.winner!], CONFIG.duelWins);
+});
+
+test("égalité : le plus lent à atteindre son score sort, le plus rapide gagne une manche de duel", async () => {
+    const game = setup(["a", "b", "c"]);
+    await flush();
+    await game.start();
+    game.advance(CONFIG.countdownMs);
+    for (const sid of ["b", "c", "a"]) {
+        game.advance(1_000);
+        await game.submit(sid, PATHS[0]!);
+    }
+    game.advance(CONFIG.roundMs);
+    assert.equal(game.state.recap!.tie, "speed");
+    assert.deepEqual(game.state.recap!.players.map((p) => [p.sid, p.eliminated]), [["b", false], ["c", false], ["a", true]]);
+
+    const duel = setup(["a", "b"]);
+    await flush();
+    await duel.start();
+    duel.advance(CONFIG.countdownMs);
+    await duel.submit("b", PATHS[0]!);
+    duel.advance(1_000);
+    await duel.submit("a", PATHS[0]!);
+    // Un redémarrage du process en pleine manche n'efface pas qui a été le plus rapide.
+    const resumed = setup([]);
+    Object.assign(resumed, { resumed: true, started: true, match: duel.match, state: structuredClone(duel.state) });
+    for (const sid of ["a", "b"]) {
+        await resumed.join(sid, sid.toUpperCase());
+        resumed.view(sid, structuredClone(duel.view(sid)));
+    }
+    await resumed.fire("start", {});
+    for (const room of [duel, resumed]) {
+        room.advance(CONFIG.roundMs + CONFIG.countdownMs);
+        assert.equal(room.state.recap!.tie, "speed");
+        assert.equal(room.state.recap!.roundWinner, "b");
+    }
+});
+
+test("ranked : égalité départagée au temps, sur la même horloge pour les deux salles", async () => {
+    const { scheduler, room1, room2 } = await rankedRooms();
+    await room1.start();
+    await room2.start();
+    scheduler.advance(CONFIG.ranked.introMs);
+    // L'horloge de la salle de b est en avance : elle ne doit pas compter.
+    room2.advance(50_000);
+    await room2.submit("b", LONG_PATHS[0]!);
+    scheduler.advance(1_000);
+    await room1.submit("a", LONG_PATHS[0]!);
+    scheduler.advance(CONFIG.roundMs);
+    assert.equal(room1.state.recap!.tie, "speed");
+    assert.equal(room1.state.recap!.roundWinner, "b");
 });
 
 test("partie solo : une manche puis fin", async () => {

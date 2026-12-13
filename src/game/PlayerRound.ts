@@ -15,7 +15,7 @@ export class PlayerRound {
     /** Reconstruit un joueur à partir de sa vue (reprise après un redémarrage du process). */
     public static fromWords(sid: string, words: readonly FoundWord[]): PlayerRound {
         const player = new PlayerRound(sid);
-        for (const word of words) player.add(word, 0);
+        for (const word of words) player.add(word);
         return player;
     }
 
@@ -23,11 +23,11 @@ export class PlayerRound {
         return this.found.has(word);
     }
 
-    public add(word: FoundWord, at: number): void {
+    public add(word: FoundWord): void {
         if (this.found.has(word.word)) return;
         this.found.set(word.word, word);
         this.total += word.points;
-        this.lastScoredAt = at;
+        this.lastScoredAt = word.at ?? 0;
     }
 
     public get score(): number {
