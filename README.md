@@ -71,6 +71,7 @@ Le mode classique sur une grille de 25 cases, avec des manches de 90 s (`CONFIG.
 - Une seule grille, sans limite de temps (le chrono affiche le temps écoulé). Chacun voit, pour tout le monde, ses mots sur le nombre de mots possibles (X / N).
 - Les mots possibles sont ceux de la base de mots que l'on peut tracer sur la grille (`GridSolver`). Un mot accepté qui n'y était pas devient possible (N augmente) ; un mot possible refusé par le serveur ne l'est plus (N baisse).
 - La partie s'arrête dès qu'un joueur a placé tous les mots possibles, ou quand plus personne ne cherche : chacun peut abandonner (bouton « Abandonner », deux clics), et partir ou passer spectateur compte comme un abandon. Un joueur qui a abandonné reste classé avec ses mots.
+- Quand un joueur abandonne avec le bouton, ceux qui cherchent encore voient un toast de Word Bomb (`wb.ask`, 15 s) qui leur propose d'abandonner aussi ; « Continuer » ou pas de réponse, et on joue encore. Un départ n'en montre pas.
 - On peut rejoindre à tout moment avant la révélation, sur la même grille, à zéro. Un joueur parti ou passé spectateur peut revenir, sans ses mots ; après le bouton « Abandonner », non.
 - À la fin, tous les mots sont révélés, groupés par longueur, avec qui les a trouvés (les autres en pointillés).
 - Classement au nombre de mots, puis aux points, puis au premier arrivé à son score. Le nombre de mots est le score envoyé à Word Bomb.
@@ -171,6 +172,7 @@ src/
 client/
   public/                  index.html, style.css
   src/GridRushClient.ts    contrôleur : wb → vues
+  src/GiveUpOffer.ts       mode infini : toast qui propose d'abandonner aussi
   src/views/               en-tête et scores, grille (glisser), mot en cours, mots, récap, fin, révélation, boutons muet et abandon
   src/audio/               sons (Web Audio)
 scripts/                   build du client (esbuild), mode dev, calcul des fréquences

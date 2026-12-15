@@ -4,6 +4,7 @@ import { letterCount, wordForms } from "../../src/shared/qu.ts";
 import { GameSounds } from "./audio/GameSounds.ts";
 import { SoundDirector } from "./audio/SoundDirector.ts";
 import { SoundEngine } from "./audio/SoundEngine.ts";
+import { GiveUpOffer } from "./GiveUpOffer.ts";
 import { I18n } from "./I18n.ts";
 import { h } from "./util/dom.ts";
 import { FinalView } from "./views/FinalView.ts";
@@ -51,6 +52,7 @@ export class GridRushClient {
     private readonly final: FinalView;
     private readonly reveal: RevealView;
     private readonly giveUp: GiveUpButton;
+    private readonly giveUpOffer: GiveUpOffer;
     private readonly words: WordListView;
     private readonly audio = new SoundEngine();
     private readonly sounds = new GameSounds(this.audio);
@@ -71,7 +73,9 @@ export class GridRushClient {
         this.final = new FinalView(this.i18n);
         this.reveal = new RevealView(this.i18n);
         this.words = new WordListView(this.i18n);
-        this.giveUp = new GiveUpButton(this.i18n, () => this.wb.send(GIVE_UP_INPUT, null));
+        const giveUp = () => this.wb.send(GIVE_UP_INPUT, null);
+        this.giveUp = new GiveUpButton(this.i18n, giveUp);
+        this.giveUpOffer = new GiveUpOffer(wb, this.i18n, giveUp);
         this.header.addControl(this.giveUp.el);
         this.header.addControl(new MuteButton(this.i18n, (muted) => this.audio.setMuted(muted)).el);
 
@@ -88,7 +92,10 @@ export class GridRushClient {
     public start(): void {
         const wb = this.wb;
         wb.on("state", (state) => {
-            if (state?.phase) this.director.onState(state);
+            if (state?.phase) {
+                this.director.onState(state);
+                this.giveUpOffer.onState(state, this.me);
+            }
             this.render();
         });
         wb.on("volume", (volume) => this.audio.setVolume(volume));
